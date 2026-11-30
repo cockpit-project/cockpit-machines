@@ -26,7 +26,6 @@ jobs:
   - job: tests
     trigger: pull_request
     targets: &test_targets
-      - fedora-43
       - fedora-44
       - fedora-45
       - fedora-rawhide
@@ -61,7 +60,6 @@ jobs:
   - job: propose_downstream
     trigger: release
     dist_git_branches:
-      - fedora-43
       - fedora-44
       - fedora-45
       - fedora-development
@@ -69,7 +67,6 @@ jobs:
   - job: koji_build
     trigger: commit
     dist_git_branches:
-      - fedora-43
       - fedora-44
       - fedora-45
       - fedora-development
