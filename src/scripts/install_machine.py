@@ -171,9 +171,6 @@ def prepare_virt_install_params(args):
                 "--name", args['vmName']
             ]
 
-        if 'storagePool' in args and args['storagePool'] not in ['NewVolumeQCOW2', 'NewVolumeRAW']:
-            params += ["--check", "path_in_use=off"]
-
         if args['sourceType'] != 'disk_image':
             params += ["--wait", "-1"]
 
@@ -186,17 +183,14 @@ def prepare_virt_install_params(args):
 
             if args['sourceType'] == 'disk_image':
                 disk = f"{args['source']},device=disk"
-            elif args['storagePool'] == 'NoStorage':
+            elif not args['storageDisk']:
                 disk = "none"
             else:
-                if args['storagePool'] not in ['NewVolumeQCOW2', 'NewVolumeRAW']:
-                    disk = f"vol={args['storagePool']}/{args['storageVolume']}"
-                else:
-                    disk = f"size={args['storageSize']}"
-                    if args['storagePool'] == 'NewVolumeQCOW2':
-                        disk += ",format=qcow2"
-                    elif args['storagePool'] == 'NewVolumeRAW':
-                        disk += ",format=raw"
+                disk = args['storageDisk']
+                if args['storageSize'] is not None:
+                    disk += f",size={args['storageSize']}"
+                if args['storageFormat'] is not None:
+                    disk += f",format={args['storageFormat']}"
                 if args['sourceType'] == "cloud":
                     disk += f",backing_store={args['source']}"
             params.append(disk)
