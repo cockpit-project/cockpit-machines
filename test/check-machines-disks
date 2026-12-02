@@ -3,7 +3,6 @@
 #
 # Copyright (C) 2021 Red Hat, Inc.
 import os
-import time
 import xml.etree.ElementTree as ET
 
 import dialoglib
@@ -28,10 +27,6 @@ def get_next_free_target(used_targets):
 
     used_targets.append("vd" + chr(97 + i))
     return used_targets
-
-
-def release_target(used_targets, target):
-    used_targets.remove(target)
 
 
 @testlib.nondestructive
@@ -304,9 +299,8 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Check a warning message about a volume being used by another VM
         b.click(f"{prefix}")
         d.set_RadioSelect("mode", "use-existing")
-        d.set_DropdownSelect("use_existing.pool", "images")
-        d.set_DropdownSelect("use_existing.volume", "subVmTest2-2.img")
-        b.wait_in_text(d.helper_text("use_existing.volume"), "used by subVmTest2")
+        d.set_FileChooserInput("use_existing.file", "/var/lib/libvirt/images/subVmTest2-2.img")
+        b.wait_in_text(d.helper_text("use_existing.file"), "in use by subVmTest2")
         b.click(d.cancel_button())
 
         # Test remove disk - by external action
@@ -316,15 +310,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
 
         self.waitDisks(["vda"])
         b.wait_not_present("#vm-subVmTest1-disks-vdc-device")
-
-        # Check when no storage pool and adding existed disk
-        # delete the default pool
-        m.execute("virsh pool-destroy images; virsh pool-undefine images")
-        # Open "add disk" dialog
-        b.click(f"{prefix}")
-        # Check
-        b.wait_not_present("#navbar-oops")
-        b.wait_visible(d.id("mode", "use-existing") + ":disabled")
 
     class VMInsertMediaDialog(dialoglib.FileChooserHelpers):
         def __init__(
@@ -517,11 +502,18 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
 
     class VMAddDiskDialog(machineslib.MachinesDialogHelpers):
         def __init__(
-            self, test_obj, pool_name=None, volume_name=None,
+            self, test_obj,
             vm_name='subVmTest1',
-            file_path=None, device=None,
-            volume_size=10, volume_size_unit='MiB',
             mode="create-new",
+            # create-new
+            location=None,
+            name=None,
+            fmt=None,
+            size=10, size_unit='MiB',
+            # use-existing
+            file_path=None, device=None,
+            pool_name=None, volume_name=None,
+            # rest
             expected_target='vda', permanent=True, cache_mode=None,
             expected_format='raw',
             serial=None,
@@ -539,13 +531,16 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
 
             self.test_obj = test_obj
             self.vm_name = vm_name
+            self.mode = mode
+            self.location = location
+            self.name = name
+            self.fmt = fmt
+            self.size = size
+            self.size_unit = size_unit
             self.file_path = file_path
             self.device = device
             self.pool_name = pool_name
-            self.mode = mode
             self.volume_name = volume_name
-            self.volume_size = volume_size
-            self.volume_size_unit = volume_size_unit
             self.expected_target = expected_target
             self.expected_format = expected_format
             self.permanent = permanent
@@ -614,35 +609,34 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
 
         def fill(self):
             b = self.test_obj.browser
+
+            self.set_RadioSelect("mode", self.mode)
+
             if self.mode == "create-new":
-                # Choose storage pool
-                self.set_DropdownSelect("create_new.pool", self.pool_name)
+                if self.location:
+                    self.set_FileChooserInput("create_new.location", self.location)
+                if self.name:
+                    self.set_TextInput("create_new.name.base", self.name)
+                if self.fmt:
+                    self.set_DropdownSelect("create_new.name.format", self.fmt)
+                self.set_TextInput("create_new.size.size", str(self.size))
+                self.set_DropdownSelect("create_new.size.unit", self.size_unit)
 
-                # Insert name for the new volume
-                self.set_TextInput("create_new.volume.name", self.volume_name)
-                # Insert size for the new volume
-                self.set_TextInput("create_new.volume.newSize.size", str(self.volume_size))
-                self.set_DropdownSelect("create_new.volume.newSize.unit", self.volume_size_unit)
-
-                if self.volume_format:
-                    self.set_DropdownSelect("create_new.volume.format", self.volume_format)
-                else:
-                    self.wait_DropdownSelect("create_new.volume.format",
-                                         self.getExpectedFormat(self.pool_type, self.expected_volume_format))
-            elif self.mode == "custom-path":
-                b.wait_visible(self.field("custom_path.file"))
-                # Type in file path
-                self.set_FileAutoComplete("custom_path.file", self.file_path)
-                if self.device:
-                    if self.file_path.endswith(".iso"):
-                        # wait for auto-detection to finish
-                        self.wait_DropdownSelect("custom_path.device", "cdrom")
-                    self.set_DropdownSelect("custom_path.device", self.device)
             elif self.mode == "use-existing":
-                # Choose storage pool
-                self.set_DropdownSelect("use_existing.pool", self.pool_name)
-                # Select from the available volumes
-                self.set_DropdownSelect("use_existing.volume", self.volume_name)
+                if self.pool_name:
+                    fc = dialoglib.FileChooserHelpers(b, ".file-chooser")
+                    b.click(self.field("use_existing.file") + " .pf-v6-c-text-input-group__utilities button")
+                    b.click(fc.sidebar(f'Pool "{self.pool_name}"'))
+                    path = self.test_obj.machine.execute(f"virsh vol-path --pool {self.pool_name} {self.volume_name}")
+                    b.click(fc.file(os.path.basename(path.strip())))
+                    b.click(fc.apply_button())
+                else:
+                    self.set_FileChooserInput("use_existing.file", self.file_path)
+                    if self.device:
+                        if self.file_path.endswith(".iso"):
+                            # wait for auto-detection to finish
+                            self.wait_DropdownSelect("use_existing.device", "cdrom")
+                        self.set_DropdownSelect("use_existing.device", self.device)
 
             # Configure persistency - by default the check box is checked
             if self.persistent_vm:
@@ -702,21 +696,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
                 expected_bus_type = self.bus_type or "virtio"
                 expected_device = self.device or "disk"
 
-            # Check volume was added to pool's volume list
-            if self.mode == "create-new":
-                self.test_obj.goToMainPage()
-                b.click(".pf-v6-c-card .pf-v6-c-card__header button:contains(Storage pool)")
-
-                self.test_obj.waitPoolRow(self.pool_name)
-                self.test_obj.togglePoolRow(self.pool_name)
-
-                # open the "Storage volumes" subtab
-                b.click(f"tr[data-row-id=pool-{self.pool_name}-system] + tr li:contains('Storage volumes') button")
-                b.wait_visible(f"#pool-{self.pool_name}-system-volume-{self.volume_name}-name")
-
-                b.click(".machines-listing-breadcrumb li a:contains(Virtual machines)")
-                self.test_obj.goToVmPage(self.vm_name)
-
             # Check basics
             self.test_obj.expandDiskRow(self.expected_target)
             b.wait_in_text(f"#vm-{self.vm_name}-disks-{self.expected_target}-bus", expected_bus_type)
@@ -724,8 +703,31 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
                 b.wait_in_text(f"#vm-{self.vm_name}-disks-{self.expected_target}-access", self.expected_access)
             b.wait_in_text(f"#vm-{self.vm_name}-disks-{self.expected_target}-device", expected_device)
 
-            # Detect volume format
-            if self.mode != "custom-path":
+            if self.mode == "create-new" or self.file_path:
+                if self.file_path:
+                    expected_path = self.file_path
+                else:
+                    if self.name:
+                        expected_path = self.location + "/" + self.name
+                    else:
+                        expected_path = self.location + "/" + self.vm_name
+                    if self.fmt:
+                        expected_path += self.location + "." + self.fmt
+                    else:
+                        expected_path += ".qcow2"
+
+                b.wait_in_text(f'#vm-{self.vm_name}-disks-{self.expected_target}-source-file', expected_path)
+                domainXML = self.test_obj.machine.execute(f"virsh dumpxml {self.vm_name}")
+                root = ET.fromstring(domainXML)
+                devices = root.find('devices')
+                for disk in devices.findall('disk'):
+                    filepath = disk.find('source').get('file')
+                    if filepath == self.file_path:
+                        diskformat = disk.find('driver').get('type')
+                        self.test_obj.assertEqual(diskformat, self.expected_format)
+                        break
+
+            else:
                 volume_xml = m.execute(f"virsh vol-dumpxml {self.volume_name} {self.pool_name} ")
                 detect_format_cmd = "echo \"{0}\" | xmllint --xpath '{1}' -"
 
@@ -747,17 +749,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
                         # If volume is ISO file, libvirt doesn't assign drive.type to a disk
                         b.wait_in_text(f"#vm-{self.vm_name}-disks-{self.expected_target}-type",
                                        self.volume_format or expected_format)
-            else:
-                b.wait_in_text(f'#vm-{self.vm_name}-disks-{self.expected_target}-source-file', self.file_path)
-                domainXML = self.test_obj.machine.execute(f"virsh dumpxml {self.vm_name}")
-                root = ET.fromstring(domainXML)
-                devices = root.find('devices')
-                for disk in devices.findall('disk'):
-                    filepath = disk.find('source').get('file')
-                    if filepath == self.file_path:
-                        diskformat = disk.find('driver').get('type')
-                        self.test_obj.assertEqual(diskformat, self.expected_format)
-                        break
 
             if self.cache_mode:
                 b.wait_in_text(f"#vm-{self.vm_name}-disks-{self.expected_target}-cache", self.cache_mode)
@@ -812,24 +803,13 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         b.wait_in_text("#vm-subVmTest1-system-state", "Running")
         self.goToVmPage("subVmTest1")
 
-        # ISCSI driver does not support virStorageVolCreate API
-        d = self.VMAddDiskDialog(
-            self,
-            mode='use-existing',
-            pool_name='iscsi-pool',
-            pool_type='iscsi',
-        ).openDialog()
-        b.wait_visible(d.id("mode", "create-new") + ":disabled")
-        b.click(d.cancel_button())
-        b.wait_not_present(".pf-v6-c-modal-box")
-
         self.VMAddDiskDialog(
             self,
-            pool_name='iscsi-pool',
-            pool_type='iscsi',
-            volume_name='unit:0:0:0',
-            expected_target=get_next_free_target(used_targets)[-1],
             mode='use-existing',
+            pool_name='iscsi-pool',
+            volume_name='unit:0:0:0',
+            pool_type='iscsi',
+            expected_target=get_next_free_target(used_targets)[-1],
         ).execute()
 
         # Detach the iscsi disk before reaching teardown because shutting of the domains would sometimes hang when
@@ -868,7 +848,7 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         virsh pool-start nfs-pool
         """)
         # And create a volume on it in order to test use existing volume dialog
-        m.execute("virsh vol-create-as --pool nfs-pool --name nfs-volume-0 --capacity 1M --format qcow2")
+        m.execute("virsh vol-create-as --pool nfs-pool --name nfs-volume-0.qcow2 --capacity 1M --format qcow2")
 
         # Wait for the system to completely start
         self.waitGuestBooted(args['logfile'])
@@ -881,24 +861,11 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
 
         self.VMAddDiskDialog(
             self,
-            pool_name='nfs-pool',
-            volume_name='nfs-volume-0',
             mode='use-existing',
-            volume_size=1,
-            volume_size_unit='MiB',
+            pool_name='nfs-pool',
+            volume_name='nfs-volume-0.qcow2',
             expected_target=get_next_free_target(used_targets)[-1],
             pixel_test_tag='vm-add-disk-modal-nfs',
-            # FIXME: The buttons size seems to change undeterministically
-            pixel_test_ignore='.pf-v6-c-modal-box__footer',
-        ).execute()
-
-        self.VMAddDiskDialog(
-            self,
-            pool_name='nfs-pool',
-            volume_name='nfs-volume-1',
-            volume_size=1,
-            volume_size_unit='MiB',
-            expected_target=get_next_free_target(used_targets)[-1],
         ).execute()
 
     def testAddDiskPool(self):
@@ -936,20 +903,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         b.wait_in_text("#vm-subVmTest1-system-state", "Running")
         self.goToVmPage("subVmTest1")
 
-        partition = os.path.basename(dev) + "1"
-        self.VMAddDiskDialog(
-            self,
-            pool_name='pool-disk',
-            pool_type='disk',
-            volume_name=partition,
-            volume_size=1,
-            volume_size_unit='MiB',
-            expected_target=get_next_free_target(used_targets)[-1],
-            pixel_test_tag='vm-add-disk-modal-disk-pool',
-            # FIXME: The buttons size seems to change undeterministically
-            pixel_test_ignore='.pf-v6-c-modal-box__footer',
-        ).execute()
-
         self.VMAddDiskDialog(
             self,
             mode="use-existing",
@@ -958,208 +911,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
             volume_name=existing_disk,
             expected_target=get_next_free_target(used_targets)[-1],
         ).execute()
-
-        # Test fix for https://bugzilla.redhat.com/show_bug.cgi?id=2107247
-        m.upload([os.path.join(testlib.BOTS_DIR, "machine/cloud-init.iso")], "/var/lib/libvirt/images/defaultVol.iso")
-        m.execute("virsh pool-refresh images")
-        testlib.wait(lambda: "defaultVol.iso" in m.execute("virsh vol-list images"), delay=3)
-
-        # wait until the volume bubbled through the UI
-        b.go("/machines#/storages")
-        self.waitPoolRow("images")
-        self.togglePoolRow("images")
-        b.click("tr[data-row-id=pool-images-system] + tr li:contains('Storage volumes') button")
-        b.wait_in_text("#storage-pools-listing", "defaultVol.iso")
-        b.go("/machines#vm?name=subVmTest1&connection=system")
-
-        dialog = self.VMAddDiskDialog(
-            self,
-            mode="use-existing",
-            pool_name="loop-disk",
-            pool_type="disk",
-            volume_name=existing_disk2,
-            expected_target=get_next_free_target(used_targets)[-1],
-            device="disk",
-        )
-        dialog.openDialog()
-        # First select some iso file, where disk type is set to "cdrom"
-        dialog.set_DropdownSelect("use_existing.pool", "images")
-        dialog.set_DropdownSelect("use_existing.volume", "defaultVol.iso")
-        # Then choose a different storage pool without selecting the volume
-        # (let UI automatically select the first volume from loop-disk storage pool)
-        # This tests that type of disk automatically resets back to default "disk"
-        dialog.set_DropdownSelect("use_existing.pool", "loop-disk")
-        # Check that newly attached disk is indeed of type "disk"
-        dialog.add_disk().verify_disk_added()
-
-    @testlib.timeout(900)
-    def testAddDiskDirPool(self):
-        b = self.browser
-        m = self.machine
-        prefix = "#vm-subVmTest1-disks-adddisk"
-
-        used_targets = ['vda']
-        transient_targets = []
-
-        self.createVm("subVmTest1")
-
-        # prepare libvirt storage pools
-        v1 = os.path.join(self.vm_tmpdir, "vm_one")
-        v2 = os.path.join(self.vm_tmpdir, "vm_two")
-        default_tmp = os.path.join(self.vm_tmpdir, "default_tmp")
-        m.execute(f"mkdir --mode 777 {v1} {v2} {default_tmp}")
-        m.execute(f"virsh pool-define-as default_tmp --type dir --target {default_tmp}; virsh pool-start default_tmp")
-        m.execute(f"virsh pool-define-as myPoolOne --type dir --target {v1}; virsh pool-start myPoolOne")
-        m.execute(f"virsh pool-define-as myPoolTwo --type dir --target {v2}; virsh pool-start myPoolTwo")
-
-        m.upload([os.path.join(testlib.BOTS_DIR, "machine/cloud-init.iso")],
-                 os.path.join(default_tmp, "defaultVol.iso"))
-        m.execute("virsh pool-refresh default_tmp")
-        m.execute("virsh vol-create-as myPoolTwo mydiskofpooltwo_temporary --capacity 50M --format qcow2")
-        m.execute("virsh vol-create-as myPoolTwo mydiskofpooltwo_permanent --capacity 50M --format qcow2")
-
-        testlib.wait(lambda: "mydiskofpooltwo_permanent" in m.execute("virsh vol-list myPoolTwo"))
-
-        self.login_and_go("/machines")
-        self.waitPageInit()
-
-        b.wait_in_text("#vm-subVmTest1-system-state", "Running")
-        self.goToVmPage("subVmTest1")
-
-        transient_targets.append(get_next_free_target(used_targets)[-1])
-        self.VMAddDiskDialog(
-            self,
-            pool_name='myPoolOne',
-            volume_name='mydiskofpoolone_temporary',
-            mode='create-new',
-            volume_size=10,
-            volume_size_unit='MiB',
-            permanent=False,
-            expected_target=transient_targets[-1],
-        ).execute()
-
-        d = self.VMAddDiskDialog(
-            self,
-            pool_name='myPoolOne',
-            mode='use-existing',
-        ).openDialog()
-        b._wait_present(d.field("use_existing.pool") + " option[value=myPoolTwo]")
-        # since both disks are already attached
-        b.wait_not_present(d.field("use_existing.pool") + " option[value=myPoolOne]")
-        b.click(d.cancel_button())
-        b.wait_not_present(f"{prefix}-dialog-modal-window")
-
-        pool_disk = get_next_free_target(used_targets)[-1]
-        self.VMAddDiskDialog(
-            self,
-            pool_name='myPoolTwo',
-            volume_name='mydiskofpooltwo_permanent',
-            volume_size=2,
-            mode='use-existing',
-            expected_target=pool_disk
-        ).execute()
-
-        # shut off
-        self.performAction("subVmTest1", "forceOff")
-
-        # check if the just added non-permanent disks are gone
-        for target in transient_targets:
-            b.wait_not_present(f"#vm-subVmTest1-disks-{target}-device")
-            release_target(used_targets, target)
-
-        permanent_targets = [t for t in used_targets if t not in transient_targets]
-        self.waitDisks(permanent_targets)
-
-        # Check that creating a new volume in default_tmp does not by
-        # accident use the defaults from defaultVol.iso.  Those
-        # defaults will add the disk as "scsi" and "raw", while we
-        # expect "virtio" and "qcow2".  It's important that
-        # defaultVol.iso is not yet attached itself for this.
-
-        self.VMAddDiskDialog(
-            self,
-            pool_name='default_tmp',
-            volume_name='zzz-i-am-not-first',
-            mode='create-new',
-            volume_size=10,
-            volume_size_unit='MiB',
-            bus_type="virtio",
-            expected_format="qcow2",
-            expected_target=get_next_free_target(used_targets)[-1],
-        ).execute()
-
-        # check the autoselected options
-        # default_tmp pool should be autoselected since it's the first in alphabetical order
-        # defaultVol.iso volume should be autoselected since it's also first
-        self.VMAddDiskDialog(
-            self,
-            device='cdrom',
-            mode='use-existing',
-            pool_name='default_tmp',
-            volume_name='defaultVol.iso',
-            expected_target="sda",
-            expected_access='Read-only',
-            expected_volume_format='iso',
-        ).openDialog().add_disk().verify_disk_added()
-
-        # Add a new raw disk for a shut off VM
-        self.VMAddDiskDialog(
-            self,
-            pool_name='myPoolOne',
-            volume_name='mydiskofpoolone_raw',
-            mode='create-new',
-            volume_format='raw',
-            volume_size=10,
-            volume_size_unit='MiB',
-            expected_target=get_next_free_target(used_targets)[-1],
-            bus_type="virtio",
-        ).execute()
-
-        # Apparmor on debian and ubuntu may prevent access to /dev/sdb1 when starting VM,
-        # https://bugs.launchpad.net/ubuntu/+source/libvirt/+bug/1677398
-        if "debian" not in m.image and "ubuntu" not in m.image:
-            # Run VM
-            b.click("#vm-subVmTest1-system-run")
-            b.wait_in_text("#vm-subVmTest1-system-state", "Running")
-            # Test disk attachment to non-persistent VM
-            b.wait_visible(".vm-top-panel[data-vm-transient=false]")
-            m.execute("virsh undefine subVmTest1")
-            b.wait_visible(".vm-top-panel[data-vm-transient=true]")
-            self.VMAddDiskDialog(
-                self,
-                pool_name='myPoolOne',
-                volume_name='non-peristent-vm-disk',
-                permanent=False,
-                persistent_vm=False,
-                expected_target=get_next_free_target(used_targets)[-1],
-            ).execute()
-
-        # Undefine all Storage pools and confirm that the "Create new"
-        # and "Use existing" choices in the Add Disk dialog are
-        # disabled
-        active_pools = filter(lambda pool: pool != '', m.execute("virsh pool-list --name").split('\n'))
-        for pool in active_pools:
-            m.execute(f"virsh pool-destroy {pool}")
-        inactive_pools = filter(lambda pool: pool != '', m.execute("virsh pool-list --inactive --name").split('\n'))
-        for pool in inactive_pools:
-            m.execute(f"virsh pool-undefine {pool}")
-        b.wait_visible("#vm-details[data-pools-count='0']")
-
-        d = machineslib.MachinesDialogHelpers(b, f"{prefix}-dialog-modal-window")
-
-        b.click(prefix)
-        b.wait_visible(d.id("mode", "create-new") + ":disabled")
-        b.wait_visible(d.id("mode", "use-existing") + ":disabled")
-        b.wait_visible(d.id("mode", "custom-path") + ":not(:disabled)")
-        b.click(d.cancel_button())
-
-        # Make sure that trying to inspect the Disks tab will just show the
-        # fields that are available when a pool is inactive
-        b.reload()
-        b.enter_page('/machines')
-        self.waitPageInit()
-        # Check that usage information can't be fetched since the pool is inactive
-        b.wait_not_present(f"#vm-subVmTest1-disks-{pool_disk}-used")
 
     def testAddDiskCustomPath(self):
         b = self.browser
@@ -1185,21 +936,23 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Using directory path for disk should create API failure
         self.VMAddDiskDialog(
             self,
-            device='disk',
+            mode='use-existing',
             file_path='/tmp/',
-            mode='custom-path',
-            xfail=True, xfail_error_title="Disk failed to be added",
+            device='disk',
+            xfail=True,
+            xfail_object='use_existing.file',
+            xfail_error_message="Can't read file"
         ).execute()
 
         # check disk device type
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/novell.iso',
             device='disk',
             bus_type='scsi',
             expected_target='sda',
             expected_format='raw',
-            file_path='/var/lib/libvirt/novell.iso',
-            mode='custom-path',
             permanent=False,
             pixel_test_tag='vm-add-disk-modal-custom-path'
         ).execute()
@@ -1208,11 +961,11 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         m.execute("qemu-img create -f qcow2 /tmp/foobar.qcow2 1M")
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/tmp/foobar.qcow2',
             device='disk',
             expected_target='vdb',
             expected_format='qcow2',
-            file_path='/tmp/foobar.qcow2',
-            mode='custom-path',
             permanent=False,
         ).execute()
 
@@ -1221,22 +974,22 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         m.execute("qemu-img create -f qcow2 -F qcow2 -b /tmp/backing.qcow2 /tmp/base.qcow2")
         self.VMAddDiskDialog(
             self,
-            device='disk',
+            mode='use-existing',
             file_path='/tmp/base.qcow2',
-            mode='custom-path',
+            device='disk',
             xfail=True,
-            xfail_object='custom_path.file',
+            xfail_object='use_existing.file',
             xfail_error_message='Importing an image with a backing file is unsupported',
         ).execute()
 
         # non iso file
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/empty.img',
             device='disk',
             bus_type='scsi',
             expected_target='sdb',
-            file_path='/var/lib/libvirt/empty.img',
-            mode='custom-path',
             permanent=False,
         ).execute()
 
@@ -1246,58 +999,27 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # check cdrom device (cdrom can be only added to shut off VM)
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/novell.iso',
             device='cdrom',
             bus_type='scsi',
             expected_target='sda',
-            file_path='/var/lib/libvirt/novell.iso',
-            mode='custom-path'
         ).execute()
 
         # check that bus and device type can be automatically picked up from the *.iso extension
         # https://bugzilla.redhat.com/show_bug.cgi?id=1977810
         self.VMAddDiskDialog(
             self,
-            expected_target='sdb',
+            mode='use-existing',
             file_path='/var/lib/libvirt/novell.iso',
-            mode='custom-path'
+            expected_target='sdb',
         ).execute()
-
-        # Ensure that pressing a few times arrow-down in the file selector will not cause an oops
-        # https://bugzilla.redhat.com/show_bug.cgi?id=1977554
-        d = self.VMAddDiskDialog(
-            self,
-            mode='custom-path'
-        ).openDialog()
-        b.click(d.field("custom_path.file") + " .pf-v6-c-menu-toggle__button")
-        b.wait_visible(".pf-v6-c-menu__content")
-        b.key("ArrowDown")
-        b.focus(".pf-v6-c-menu__content li:first-child")
-        for _retry in range(0, 10):
-            b.key("ArrowDown")
-            time.sleep(0.5)
-        b.click(".pf-v6-c-modal-box__close button")
-        b.wait_not_present(".pf-v6-c-modal-box")
-        b.wait_not_present("#navbar-oops")
-
-        # Ensure that adding disks with custom path is possible when no storage pools are present
-        # https://bugzilla.redhat.com/show_bug.cgi?id=1985228
-        m.execute("for pool in $(virsh pool-list --name); do virsh pool-destroy $pool; done")
-        m.execute("for pool in $(virsh pool-list --all --name); do virsh pool-undefine $pool; done")
-        b.wait_visible("#vm-details[data-pools-count='0']")
-        b.click(prefix)
-        d.set_RadioSelect("mode", "custom-path")
-        d.set_FileAutoComplete("custom_path.file", "/var/lib/libvirt/novell.iso")
-        b.wait_visible(d.apply_button() + ":not([disabled])")
-        b.wait_visible(d.id("mode", "create-new") + ":disabled")
-        b.wait_visible(d.id("mode", "use-existing") + ":disabled")
-        b.click(d.cancel_button())
-        b.wait_not_present(".pf-v6-c-modal-box")
 
         self.VMAddDiskDialog(
             self,
-            expected_target='sdc',
+            mode='use-existing',
             file_path='/var/lib/libvirt/novell.iso',
-            mode='custom-path'
+            expected_target='sdc',
         ).execute()
 
         d = machineslib.MachinesDialogHelpers(b, f"{prefix}-dialog-modal-window")
@@ -1308,8 +1030,8 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         self.expandDiskRow("vda")
         b.wait_text("#vm-subVmTest1-disks-vda-bus", "ide")
         b.click(prefix)
-        d.set_RadioSelect("mode", "custom-path")
-        d.set_DropdownSelect("custom_path.device", "disk")
+        d.set_RadioSelect("mode", "use-existing")
+        d.set_DropdownSelect("use_existing.device", "disk")
         b.click("div.pf-v6-c-modal-box button:contains(Show additional options)")
         d.wait_DropdownSelect("additional_options.bus_type", "ide")
         b.click(d.cancel_button())
@@ -1319,36 +1041,36 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         m.execute("qemu-img create -f raw /var/lib/libvirt/images/foobar.raw 1M")
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/images/foobar.raw',
             device='cdrom',
             bus_type='scsi',
             expected_target='sdd',
             expected_format='raw',
-            file_path='/var/lib/libvirt/images/foobar.raw',
-            mode='custom-path',
         ).execute()
 
         # check CD/DVD discs correctly assumes raw format for ISO file
         m.upload([os.path.join(testlib.BOTS_DIR, "machine/cloud-init.iso")], "/var/lib/libvirt/images/isofile")
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/images/isofile',
             device='disk',
             bus_type='scsi',
             expected_target='sde',
             expected_format='raw',
-            file_path='/var/lib/libvirt/images/isofile',
-            mode='custom-path',
         ).execute()
 
         # check CD/DVD discs correctly assumes qcow2 format for qcow2 file
         m.execute("qemu-img create -f qcow2 /var/lib/libvirt/images/foobar.qcow2 1M")
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/images/foobar.qcow2',
             device='disk',
             bus_type='scsi',
             expected_target='sdf',
             expected_format='qcow2',
-            file_path='/var/lib/libvirt/images/foobar.qcow2',
-            mode='custom-path',
         ).execute()
 
     def testAddDiskAdditionalOptions(self):
@@ -1359,7 +1081,8 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         v1 = os.path.join(self.vm_tmpdir, "vm_one")
         m.execute(f"mkdir --mode 777 {v1}")
         m.execute(f"virsh pool-define-as myPoolOne --type dir --target {v1}; virsh pool-start myPoolOne")
-        m.execute("virsh vol-create-as myPoolOne qcowVol --capacity 10M --format qcow2")
+        m.execute("virsh vol-create-as myPoolOne qcowVol.qcow2 --capacity 10M --format qcow2")
+        m.execute("virsh vol-create-as myPoolOne rawVol.raw --capacity 10M --format raw")
 
         self.createVm("subVmTest1", running=False)
 
@@ -1371,10 +1094,10 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Configure cache mode from the UI
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='writeback_cache_disk',
             mode='create-new',
-            volume_size=2,
+            location=v1,
+            name='writeback_cache_disk',
+            size=2,
             cache_mode='writeback',
             expected_target=get_next_free_target(used_targets)[-1],
             pixel_test_tag='vm-add-disk-modal-additional-options'
@@ -1383,9 +1106,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Configure scsi bus type from the UI
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='scsi_bus_disk',
             mode='create-new',
+            location=v1,
+            name='scsi_bus_disk',
             bus_type='scsi',
             expected_target='sda',
         ).execute()
@@ -1393,9 +1116,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Configure usb bus type from the UI
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='usb_bus_disk',
             mode='create-new',
+            location=v1,
+            name='usb_bus_disk',
             bus_type='usb',
             expected_target='sdb',
         ).execute()
@@ -1403,9 +1126,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # testing sata disk after VM shutoff because sata disk cannot be hotplugged
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='sata_bus_disk',
             mode='create-new',
+            location=v1,
+            name='sata_bus_disk',
             bus_type='sata',
             expected_target='sdc',
         ).execute()
@@ -1413,9 +1136,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Disk with serial number
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='disk_with_serial',
             mode='create-new',
+            location=v1,
+            name='disk_with_serial',
             serial='disk_WITH-serial+.',
             expected_target='vdc',
         ).execute()
@@ -1423,9 +1146,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Disk with serial number
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='disk_with_serial_warning1',
             mode='create-new',
+            location=v1,
+            name='disk_with_serial_warning1',
             serial='íňválíď;šéříáľ123',
             expected_target='vdd',
             xfail=True,
@@ -1436,9 +1159,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         # Disk with serial number
         self.VMAddDiskDialog(
             self,
-            pool_name='myPoolOne',
-            volume_name='disk_with_serial_warning2',
             mode='create-new',
+            location=v1,
+            name='disk_with_serial_warning2',
             serial='serial_so_long_its_longer_than_20_characters',
             expected_target='vdd',
             xwarning_object="additional_options.serial",
@@ -1446,16 +1169,16 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         ).execute()
 
         m.execute("touch /var/lib/libvirt/novell.iso")
-        m.execute("virsh vol-create-as myPoolOne rawVol --capacity 10M --format raw")
+
         # CDROM (ISO) disk can only be read-only
         self.VMAddDiskDialog(
             self,
+            mode='use-existing',
+            file_path='/var/lib/libvirt/novell.iso',
             device='cdrom',
             bus_type='scsi',
             expected_target='sdd',
-            file_path='/var/lib/libvirt/novell.iso',
             expected_access='Read-only',
-            mode='custom-path',
             serial="customPath",
         ).execute()
 
@@ -1463,9 +1186,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         self.VMAddDiskDialog(
             self,
             vm_name="subVmTest1",
-            pool_name='myPoolOne',
-            volume_name='rawVol',
             mode='use-existing',
+            pool_name='myPoolOne',
+            volume_name='rawVol.raw',
             expected_target='vde',
             expected_access="Writeable",
             volume_format='raw',
@@ -1481,9 +1204,9 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         self.VMAddDiskDialog(
             self,
             vm_name="subVmTest2",
-            pool_name='myPoolOne',
-            volume_name='rawVol',
             mode='use-existing',
+            pool_name='myPoolOne',
+            volume_name='rawVol.raw',
             expected_target='vdb',
             expected_access="Writeable",
             volume_format='raw',

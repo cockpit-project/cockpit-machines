@@ -14,12 +14,8 @@ from datetime import datetime
 
 import machineslib
 import testlib
-from dialoglib import DialogHelpers
+from dialoglib import DialogHelpers, FileChooserHelpers
 from machinesxmls import NETWORK_XML_PXE, PXE_SERVER_CFG
-
-NO_STORAGE = "No storage"
-NEW_VOLUME_QCOW2 = "Create new qcow2 volume"
-NEW_VOLUME_RAW = "Create new raw volume"
 
 ED25519_PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKIXL+o/1JPsH9Ftf3CtEPVFOpFxJIk4xYzTzkupkUNk a@test"
 
@@ -87,7 +83,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.cancelDialogTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                             location=config.TREE_URL,
                                                             memory_size=128, memory_size_unit='MiB',
-                                                            storage_pool=NO_STORAGE,
+                                                            storage_mode="no-storage",
                                                             os_name=config.CENTOS_7,
                                                             create_and_run=False,
                                                             expected_os_name=config.FEDORA_28,
@@ -128,14 +124,14 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
 
         # storage
         runner.checkDialogFormValidationTest(TestMachinesCreate.VmDialog(self, storage_size=0),
-                                             {"details.storage.newSize": "Storage size must not be 0"})
+                                             {"details.storage.create_new.size": "Size must not be 0"})
 
         # Try setting the memory to value bigger than it's available on the OS
         # The dialog should auto-adjust it to match the OS'es total memory
         runner.checkDialogFormValidationTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                                          location=config.NOVELL_MOCKUP_ISO_PATH,
                                                                          memory_size=100000, memory_size_unit='MiB',
-                                                                         storage_pool=NO_STORAGE,
+                                                                         storage_mode="no-storage",
                                                                          create_and_run=False),
                                              {"details.memory": "available on host"})
 
@@ -571,7 +567,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         # check that the pxe booting is not available on session connection
         runner.checkPXENotAvailableSessionTest(TestMachinesCreate.VmDialog(self, name='pxe-guest',
                                                                            sourceType='pxe',
-                                                                           storage_pool=NO_STORAGE,
+                                                                           storage_mode="no-storage",
                                                                            connection="session"))
 
         m.execute("virsh net-destroy default; virsh net-undefine default")
@@ -590,7 +586,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, name='pxe-guest',
                                                       sourceType='pxe',
                                                       location=f"type=direct,source={iface},source.mode=bridge",
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True))
 
         # Set up the PXE server configuration files
@@ -604,7 +600,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, name='pxe-guest', sourceType='pxe',
                                                       location="network=pxe-nat",
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True, delete=False))
 
         # Stop it, tweak the XML to have serial console at bios and also redirect serial console to a file
@@ -707,6 +703,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                                  location=config.NOVELL_MOCKUP_ISO_PATH,
                                                                  memory_size=128, memory_size_unit='MiB',
+                                                                 storage_mode="use-existing",
                                                                  storage_pool="poolDisk",
                                                                  storage_volume=partition))
 
@@ -725,6 +722,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             print(self.machine.execute("; ".join(cmd).format(target_iqn)))
             pool_refresh_dump_cmd = "virsh pool-refresh iscsi-pool; virsh vol-list iscsi-pool"
             testlib.wait(lambda: "unit:0:0:0" in self.machine.execute(pool_refresh_dump_cmd), delay=3)
+            vol_path = self.machine.execute("virsh vol-path --pool iscsi-pool unit:0:0:0").strip()
 
             self.addCleanup(self.machine.execute, "virsh pool-destroy iscsi-pool; virsh pool-undefine iscsi-pool")
 
@@ -736,20 +734,22 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                                      location=config.NOVELL_MOCKUP_ISO_PATH,
                                                                      memory_size=128, memory_size_unit='MiB',
+                                                                     storage_mode="use-existing",
                                                                      storage_pool="iscsi-pool",
-                                                                     storage_volume="unit:0:0:0"))
+                                                                     storage_volume=os.path.basename(vol_path)))
 
         # Check "Download an OS" with separate install phase
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='os',
                                                                  os_name=config.FEDORA_28,
                                                                  os_short_id=config.FEDORA_28_SHORTID,
                                                                  memory_size=128, memory_size_unit='MiB',
-                                                                 storage_pool=NO_STORAGE))
+                                                                 storage_mode="no-storage"))
 
         # Make sure VM can be created without extraArgs
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                                  location=config.TREE_URL,
                                                                  memory_size=128, memory_size_unit='MiB',
+                                                                 storage_mode="use-existing",
                                                                  storage_pool="poolDisk",
                                                                  storage_volume=partition))
 
@@ -762,6 +762,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                                                                  extra_arguments="foo=bar",
                                                                  location=config.TREE_URL,
                                                                  memory_size=128, memory_size_unit='MiB',
+                                                                 storage_mode="use-existing",
                                                                  storage_pool="poolDisk",
                                                                  storage_volume=partition))
 
@@ -769,20 +770,20 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                                  location=config.NOVELL_MOCKUP_ISO_PATH,
                                                                  memory_size=128, memory_size_unit='MiB',
-                                                                 storage_pool=NO_STORAGE), True)
+                                                                 storage_mode="no-storage"), True)
 
         # Check PXE boot with separate install phase
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='pxe',
                                                                  location="network=default",
                                                                  memory_size=128, memory_size_unit='MiB',
-                                                                 storage_pool=NO_STORAGE))
+                                                                 storage_mode="no-storage"))
         self.allow_browser_errors("Requested operation is not valid: network 'default' is not active")
 
         # Try performing an installation which will fail and ensure that the 'Install' button is still available
         runner.createThenInstallTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                                  location=config.NOVELL_MOCKUP_ISO_PATH,
                                                                  memory_size=128, memory_size_unit='MiB',
-                                                                 storage_pool=NO_STORAGE), True, True)
+                                                                 storage_mode="no-storage"), True, True)
 
     def testCreateFileSource(self):
         runner = TestMachinesCreate.CreateVmRunner(self)
@@ -801,7 +802,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         # Check that when there is no storage pool defined a VM can still be created
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                       location=config.NOVELL_MOCKUP_ISO_PATH,
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True))
 
         self.browser.switch_to_top()
@@ -819,7 +820,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                       location=config.NOVELL_MOCKUP_ISO_PATH,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=False,
                                                       connection='session'))
         cmds = [
@@ -839,15 +840,16 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                       location=config.NOVELL_MOCKUP_ISO_PATH,
                                                       memory_size=128, memory_size_unit='MiB',
+                                                      storage_mode="use-existing",
                                                       storage_pool="tmp-pool",
                                                       storage_volume="vmTmpDestination.qcow2",
                                                       create_and_run=True,))
 
-        # Check NO_STORAGE option (only define VM)
+        # Check "no-storage" option (only define VM)
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                       location=config.NOVELL_MOCKUP_ISO_PATH,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True,))
 
         self.machine.execute(f"touch '{config.PATH_WITH_SPACE}'")
@@ -855,7 +857,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='file',
                                                       location=config.PATH_WITH_SPACE,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True,))
 
         # Check Create new QCOW2 volume
@@ -863,7 +865,8 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                                                       location=config.PATH_WITH_SPACE,
                                                       memory_size=128, memory_size_unit='MiB',
                                                       storage_size=128, storage_size_unit='MiB',
-                                                      storage_pool=NEW_VOLUME_QCOW2,
+                                                      storage_mode="create-new",
+                                                      storage_format="qcow2",
                                                       create_and_run=True,))
 
         # Check Create new RAW volume
@@ -871,7 +874,8 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                                                       location=config.PATH_WITH_SPACE,
                                                       memory_size=128, memory_size_unit='MiB',
                                                       storage_size=128, storage_size_unit='MiB',
-                                                      storage_pool=NEW_VOLUME_RAW,
+                                                      storage_mode="create-new",
+                                                      storage_format="raw",
                                                       create_and_run=True,))
 
         # test with --extra-args
@@ -950,13 +954,13 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                       location=config.TREE_URL,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       os_name=config.FEDORA_28))
 
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                       location=config.TREE_URL,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       os_name=config.FEDORA_28,
                                                       create_and_run=False))
 
@@ -988,7 +992,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 runner.checkDialogErrorTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                                         location=config.ISO_URL,
                                                                         memory_size=128, memory_size_unit='MiB',
-                                                                        storage_pool=NO_STORAGE,
+                                                                        storage_mode="no-storage",
                                                                         create_and_run=True), ["qemu", "protocol"])
             finally:
                 m.execute("umount /usr/lib/x86_64-linux-gnu/qemu/block-curl.so")
@@ -998,7 +1002,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         runner.createTest(TestMachinesCreate.VmDialog(self, sourceType='url',
                                                       location=config.ISO_URL,
                                                       memory_size=128, memory_size_unit='MiB',
-                                                      storage_pool=NO_STORAGE,
+                                                      storage_mode="no-storage",
                                                       create_and_run=True))
         # lots of OSes don't have a qemu-block https driver
         self.allow_browser_errors("spawn 'vm creation' returned error.*Unknown driver 'https'")
@@ -1053,7 +1057,9 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                      sourceType='file', sourceTypeSecondChoice=None, location='',
                      memory_size=128, memory_size_unit='MiB',
                      expected_memory_size=None,
+                     storage_mode="create-new",
                      storage_size=None, storage_size_unit='GiB',
+                     storage_format=None,
                      expected_storage_size=None,
                      os_name="Fedora 28",
                      os_search_name=None,
@@ -1070,7 +1076,8 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                      ssh_keys=None,
                      ssh_key_invalid=False,
                      expected_ssh_keys=None,
-                     storage_pool=NEW_VOLUME_QCOW2, storage_volume='',
+                     storage_pool=None,
+                     storage_volume=None,
                      create_and_run=False,
                      delete=True,
                      env_is_empty=True,
@@ -1107,8 +1114,10 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             self.memory_size = memory_size
             self.memory_size_unit = memory_size_unit
             self.expected_memory_size = expected_memory_size
+            self.storage_mode = storage_mode
             self.storage_size = storage_size
             self.storage_size_unit = storage_size_unit
+            self.storage_format = storage_format
             self.expected_storage_size = expected_storage_size
             self.os_name = os_name
             self.os_search_name = os_search_name
@@ -1182,8 +1191,8 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             fake_fedora = "Fedora 28"  # 128 MiB minimum storage
             suse = "SUSE CaaS Platform Unknown (unknown)"  # 20 GiB minimum storage
             self.set_TypeaheadSelect("details.source.os", fake_fedora)
-            self.wait_TextInput("details.storage.newSize.size", "128")
-            self.wait_DropdownSelect("details.storage.newSize.unit", "MiB")
+            self.wait_TextInput("details.storage.create_new.size.size", "128")
+            self.wait_DropdownSelect("details.storage.create_new.size.unit", "MiB")
 
             # Check minimum requirement warnings are present
             self.set_TextInput("details.memory.size", "127")
@@ -1191,14 +1200,14 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             b.wait_in_text(self.helper_text("details.memory") + ".pf-m-warning",
                            "The selected operating system has minimum memory requirement of 128 MiB")
 
-            self.set_TextInput("details.storage.newSize.size", "127")
+            self.set_TextInput("details.storage.create_new.size.size", "127")
             # storage limit must be a warning, not an error
-            b.wait_in_text(self.helper_text("details.storage.newSize") + ".pf-m-warning",
+            b.wait_in_text(self.helper_text("details.storage.create_new.size") + ".pf-m-warning",
                            "The selected operating system has minimum storage size requirement of 128 MiB")
 
             self.set_TypeaheadSelect("details.source.os", suse)
-            self.wait_TextInput("details.storage.newSize.size", "20")
-            self.wait_DropdownSelect("details.storage.newSize.unit", "GiB")
+            self.wait_TextInput("details.storage.create_new.size.size", "20")
+            self.wait_DropdownSelect("details.storage.create_new.size.unit", "GiB")
 
             # Check case when minimum requirements are unknown
             fake_fedora = "Fedora 29"  # no minimum memory or storage
@@ -1212,16 +1221,16 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             # Check memory and storage were set to defaults
             self.wait_TextInput("details.memory.size", str(memory))
             self.wait_DropdownSelect("details.memory.unit", memoryUnit)
-            self.wait_TextInput("details.storage.newSize.size", "10")
-            self.wait_DropdownSelect("details.storage.newSize.unit", "GiB")
+            self.wait_TextInput("details.storage.create_new.size.size", "10")
+            self.wait_DropdownSelect("details.storage.create_new.size.unit", "GiB")
             # Since minimum requirements are unknown Check no warning about minimum requirement is shown
             self.set_DropdownSelect("details.memory.unit", "MiB")
             self.set_TextInput("details.memory.size", "1")
             b.wait_not_in_text(self.helper_text("details.memory"),
                                "The selected operating system has minimum memory requirement")
-            self.set_DropdownSelect("details.storage.newSize.unit", "MiB")
-            self.set_TextInput("details.storage.newSize.size", "1")
-            b.wait_not_in_text(self.helper_text("details.storage.newSize"),
+            self.set_DropdownSelect("details.storage.create_new.size.unit", "MiB")
+            self.set_TextInput("details.storage.create_new.size.size", "1")
+            b.wait_not_in_text(self.helper_text("details.storage.create_new.size"),
                                "The selected operating system has minimum storage size requirement")
 
             return self
@@ -1400,7 +1409,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             else:
                 self.browser.wait_text(f"#vm-{self.name}-{self.connection}-state", "Shut off")
 
-            if self.storage_pool != NO_STORAGE:
+            if self.storage_mode != "no-storage":
                 self.goToVmPage(self.name)
                 self.browser.wait_text(f"#vm-{self.name}-disks-vda-target", "vda")
                 self.goToMainPage()
@@ -1442,6 +1451,9 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             if not self.name_generated:
                 self.set_TextInput("name", self.name)
 
+            if (self.connection):
+                b.set_checked(f"#connectionName-{self.connection}", True)
+
             b.wait_not_present(self.field("details.source.offlineToken"))
             if self.os_name:
                 self.set_TypeaheadSelect("details.source.os", self.os_name)
@@ -1452,9 +1464,9 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 b.wait_not_present(self.field("details.source.type"))
 
             if (self.sourceType == 'file' or self.sourceType == 'cloud') and self.location:
-                self.set_FileAutoComplete("details.source.source", self.location)
+                self.set_FileChooserInput("details.source.source", self.location)
             elif self.sourceType == 'disk_image' and self.location:
-                self.set_FileAutoComplete("details.source.source", self.location)
+                self.set_FileChooserInput("details.source.source", self.location)
             elif self.sourceType == 'pxe':
                 if self.location:
                     self.set_DropdownSelect("details.source.source", self.location)
@@ -1482,22 +1494,24 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 b.wait_in_text(self.helper_text("details.source.offlineToken"), "Valid")
 
             if self.sourceType != 'disk_image':
-                if not self.expected_storage_size:
-                    self.set_SimpleSelect("details.storage", self.storage_pool)
+                self.set_RadioSelect("details.storage.mode", self.storage_mode)
 
-                    if self.storage_pool in [NEW_VOLUME_QCOW2, NEW_VOLUME_RAW] or self.storage_pool == NO_STORAGE:
-                        b.wait_not_present(self.field("details.storage.storageVolume"))
-                    else:
-                        self.set_DropdownSelect("details.storage.storageVolume", self.storage_volume)
-
-                    if self.storage_pool not in [NEW_VOLUME_QCOW2, NEW_VOLUME_RAW]:
-                        b.wait_not_present(self.field("details.storage.newSize"))
-                    else:
-                        self.set_DropdownSelect("details.storage.newSize.unit", self.storage_size_unit)
-                        if self.storage_size is not None:
-                            self.set_TextInput("details.storage.newSize.size", str(self.storage_size))
-                else:
-                    self.wait_TextInput("details.storage.newSize.size", str(self.expected_storage_size))
+                if self.storage_mode == "create-new":
+                    if self.expected_storage_size is not None:
+                        self.wait_TextInput("details.storage.create_new.size.size", str(self.expected_storage_size))
+                    if self.storage_size is not None:
+                        self.set_DropdownSelect("details.storage.create_new.size.unit", self.storage_size_unit)
+                        self.set_TextInput("details.storage.create_new.size.size", str(self.storage_size))
+                    if self.storage_format is not None:
+                        self.set_DropdownSelect("details.storage.create_new.name.format", str(self.storage_format))
+                elif self.storage_mode == "use-existing":
+                    if self.storage_pool:
+                        fc = FileChooserHelpers(b, ".file-chooser")
+                        b.click(self.field("details.storage.use_existing.file") +
+                                " .pf-v6-c-text-input-group__utilities button")
+                        b.click(fc.sidebar(f'Pool "{self.storage_pool}"'))
+                        b.click(fc.file(self.storage_volume))
+                        b.click(fc.apply_button())
 
             # First select the unit so that UI will auto-adjust the memory input
             # value according to the available total memory on the host
@@ -1506,9 +1520,6 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 self.set_TextInput("details.memory.size", str(self.memory_size))
             else:
                 self.wait_TextInput("details.memory.size", str(self.expected_memory_size))
-
-            if (self.connection):
-                b.set_checked(f"#connectionName-{self.connection}", True)
 
             if self.is_unattended or self.sourceType == "cloud":
                 if self.is_unattended or self.user_password or self.user_login or self.root_password or self.ssh_keys:
@@ -1644,10 +1655,8 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             if self.pixel_test_tag:
                 tag = self.pixel_test_tag + ("-" + subtag if subtag else "")
                 ignore = [self.helper_text("details.memory")]
-                if self.storage_pool == NO_STORAGE:
-                    self.browser.wait_text(self.field("details.storage"), "No storage")
-                else:
-                    ignore += [self.helper_text("details.storage.newSize")]
+                if self.storage_mode != "no-storage":
+                    ignore += [self.helper_text("details.storage.create_new.size")]
                 # XXX - selectors for "ignore" should be relative, so we adjust them...
                 ignore = [sel.removeprefix("#create-vm-dialog ") for sel in ignore]
                 self.browser.assert_pixels("#create-vm-dialog", tag, ignore=ignore, skip_layouts=["rtl"])
@@ -1925,7 +1934,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 b.wait_not_present(f"button#vm-{name}-firmware")
 
             # check bus type
-            if dialog.storage_pool != NO_STORAGE:
+            if dialog.storage_mode != "no-storage":
                 self.test_obj.expandDiskRow("vda")
                 b.wait_in_text(f"#vm-{name}-disks-vda-bus", "virtio")
             # check memory
@@ -1949,7 +1958,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                     raise AssertionError("Unknown disk device")
             # New volume was created or existing volume was already chosen as destination
             elif (dialog.storage_size is not None and dialog.storage_size > 0) or \
-                    dialog.storage_pool not in [NO_STORAGE, NEW_VOLUME_QCOW2, NEW_VOLUME_RAW]:
+                    dialog.storage_mode == "use-existing":
                 b.wait_visible(".disks-card table tbody:first-of-type")
                 if b.is_present(f"#vm-{name}-disks-vda-device"):
                     b.wait_in_text(f"#vm-{name}-disks-vda-device", "disk")
@@ -1960,11 +1969,9 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                 else:
                     raise AssertionError("Unknown disk device")
 
-                if dialog.storage_pool == NEW_VOLUME_QCOW2:
-                    b.wait_in_text(f"#vm-{name}-disks-vda-type", "qcow2")
-                elif dialog.storage_pool == NEW_VOLUME_RAW:
-                    b.wait_in_text(f"#vm-{name}-disks-vda-type", "raw")
-            elif (vm_state == "Running" and (((dialog.storage_pool == NO_STORAGE or dialog.storage_size == 0)
+                if dialog.storage_format is not None:
+                    b.wait_in_text(f"#vm-{name}-disks-vda-type", dialog.storage_format)
+            elif (vm_state == "Running" and (((dialog.storage_mode == "no-storage" or dialog.storage_size == 0)
                                                and dialog.sourceType == 'file') or dialog.sourceType == 'url')):
                 b.wait_visible(".disks-card table tbody:first-of-type")
                 if b.is_present(f"#vm-{name}-disks-sda-device"):
@@ -2887,7 +2894,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         b.wait_in_text(".pf-v6-c-modal-box .pf-v6-c-modal-box__header .pf-v6-c-modal-box__title",
                        "Import a virtual machine")
         d.wait_TextInput("name", test_vm_name)
-        d.wait_TypeaheadSelect("details.source.source", test_disk_path)
+        d.wait_FileChooserInput("details.source.source", test_disk_path)
         b.wait_attr_contains(d.field("details.source.os") + " input", "value", config.FEDORA_28)
 
         b.click(d.cancel_button())
@@ -2899,7 +2906,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         b.wait_visible("#create-vm-dialog")
         b.wait_in_text(".pf-v6-c-modal-box .pf-v6-c-modal-box__header .pf-v6-c-modal-box__title",
                        "Import a virtual machine")
-        d.wait_TypeaheadSelect("details.source.source", test_disk_path)
+        d.wait_FileChooserInput("details.source.source", test_disk_path)
         d.wait_TypeaheadSelect("details.source.os", "")
 
         b.click(d.cancel_button())
@@ -2913,7 +2920,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         b.wait_in_text(".pf-v6-c-modal-box .pf-v6-c-modal-box__header .pf-v6-c-modal-box__title",
                        "Import a virtual machine")
         d.wait_TextInput("name", test_vm_name)
-        d.wait_TypeaheadSelect("details.source.source", test_disk_path)
+        d.wait_FileChooserInput("details.source.source", test_disk_path)
         d.wait_TypeaheadSelect("details.source.os", "")
 
         b.click(d.cancel_button())
