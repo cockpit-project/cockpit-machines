@@ -20,6 +20,10 @@ On Fedora:
 
     $ sudo dnf install gettext nodejs make
 
+On openSUSE:
+
+    $ sudo zypper install gettext nodejs make
+
 # Getting and building the source
 
 These commands check out the source and build it into the `dist/` directory:
