@@ -5,11 +5,14 @@ pkgdesc='Cockpit UI for virtual machines'
 arch=('any')
 url='https://github.com/cockpit-project/cockpit-machines'
 license=(LGPL)
-source=("SOURCE")
-sha256sums=('SKIP')
+source=("SOURCE" "NODE_CACHE")
+sha256sums=('SKIP' 'SKIP')
 
 package() {
   depends=(cockpit libvirt-dbus virt-install)
   cd $pkgname
+  ln -sf ../node_modules
+  rm -rf dist runtime-npm-modules.txt metafile.json
+  NODE_ENV=production NODE_PATH=/usr/lib/node_modules ./build.js
   make DESTDIR="$pkgdir" install PREFIX=/usr
 }
