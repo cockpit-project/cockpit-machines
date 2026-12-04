@@ -13,6 +13,7 @@ import { FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex";
 import { FormGroup } from "@patternfly/react-core/dist/esm/components/Form";
 import { Grid, GridItem } from "@patternfly/react-core/dist/esm/layouts/Grid";
 import { Button } from "@patternfly/react-core/dist/esm/components/Button";
+import { FormSelect, FormSelectOption } from "@patternfly/react-core/dist/esm/components/FormSelect";
 import { TextArea } from "@patternfly/react-core/dist/esm/components/TextArea";
 import { TrashIcon } from '@patternfly/react-icons';
 
@@ -68,7 +69,7 @@ const UsersConfigurationRow = ({
                     />
                     <PasswordInput
                         label={_("User password")}
-                        labelInfo={_("Leave the password blank if you do not wish to have a user account created")}
+                        labelInfo={forUnattended ? _("Leave the password blank if you do not wish to have a user account created") : _("Set a console password, or leave blank to use an SSH key only")}
                         field={field.sub("userPassword")}
                     />
                 </>}
@@ -191,6 +192,10 @@ export interface AutomationValue {
     users: UsersConfigurationValue,
     sshKeys: SshKeyValue[];
     extraArgs: string;
+    sudoAccess: 'passwordless' | 'password' | 'none';
+    userGroups: string;
+    setupScript: string;
+    cloudHostname: string;
 }
 
 const UnattendedRow = ({
@@ -242,7 +247,18 @@ function validate_CloudInit(field: DialogField<AutomationValue>) {
             userLogin = _("User login must not be empty when user password is set");
         else if (val.sshKeys.length > 0 && !val.users.userLogin)
             userLogin = _("User login must not be empty when SSH keys are set");
+        else if (val.users.userLogin && (val.users.userLogin === "root" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(val.users.userLogin)))
+            userLogin = _("Enter a non-root Linux username using lowercase letters, digits, underscores or hyphens");
         return {
+            sudoAccess: val.sudoAccess === 'password' && !val.users.userPassword
+                ? _("Set a user password or select another sudo access option")
+                : undefined,
+            userGroups: val.userGroups.trim() && (!val.users.userLogin || val.userGroups.split(',').some(group => !/^[a-z_][a-z0-9_-]{0,31}$/.test(group.trim())))
+                ? _("Enter a user login and comma-separated Linux group names")
+                : undefined,
+            cloudHostname: val.cloudHostname && !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(val.cloudHostname)
+                ? _("Enter a hostname of up to 63 letters, digits or hyphens, starting and ending with a letter or digit")
+                : undefined,
             users: {
                 userPassword,
                 userLogin,
@@ -264,6 +280,38 @@ const CloudInitOptionsRow = ({
                 field={field.sub("users")}
                 rootPasswordLabelInfo={_("Leave the password blank if you do not wish to set a root password")}
             />
+            <FormGroup label={_("Sudo access")} fieldId="cloud-sudo-access">
+                <FormSelect
+                    id="cloud-sudo-access"
+                    value={field.get().sudoAccess}
+                    onChange={(_, value) => field.sub("sudoAccess").set(value as AutomationValue["sudoAccess"])}
+                >
+                    <FormSelectOption value="passwordless" label={_("Sudo without password")} />
+                    <FormSelectOption value="none" label={_("No sudo access")} />
+                    <FormSelectOption value="password" label={_("Sudo with password")} isDisabled={!field.get().users.userPassword} />
+                </FormSelect>
+                <DialogHelperText field={field.sub("sudoAccess")} />
+            </FormGroup>
+            <DialogTextInput
+                label={_("Groups")}
+                field={field.sub("userGroups")}
+                explanation={_("Comma-separated groups to add the user to. Missing groups will be created.")}
+            />
+            <DialogTextInput
+                label={_("Hostname")}
+                field={field.sub("cloudHostname")}
+                explanation={_("Leave blank to use the VM name")}
+            />
+            <FormGroup label={_("Setup script")} fieldId="cloud-setup-script">
+                <TextArea
+                    id="cloud-setup-script"
+                    value={field.get().setupScript}
+                    onChange={(_, value) => field.sub("setupScript").set(value)}
+                    rows={8}
+                    spellCheck={false}
+                />
+                <DialogHelperText field={field.sub("setupScript")} explanation={_("Runs as root once during first-boot setup, after user creation. Use Bash syntax.")} />
+            </FormGroup>
             <DynamicList<SshKeyValue>
                 emptyStateString={_("No SSH keys specified")}
                 label={_("SSH keys")}
@@ -355,6 +403,10 @@ export function init_Automation(): AutomationValue {
         },
         sshKeys: [],
         extraArgs: "",
+        sudoAccess: 'passwordless',
+        userGroups: '',
+        setupScript: '',
+        cloudHostname: "",
     };
 }
 

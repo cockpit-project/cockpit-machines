@@ -17,6 +17,7 @@ import type {
     optString,
     ConnectionName,
     DomainCapabilities,
+    CPUSettings,
     VM, VMState, VMGraphics, VMDisk, VMHostDevice,
     NodeDevice,
     StoragePool,
@@ -421,6 +422,11 @@ interface DomainSpec {
     userPassword: optString,
     vmName: string,
     sshKeys: string[],
+    sudoAccess: string,
+    userGroups: string[],
+    setupScript: string,
+    cpuSettings?: CPUSettings | undefined,
+    cloudHostname: string,
     extraArguments: optString,
 }
 
@@ -443,6 +449,11 @@ export async function domainCreate({
     vmName,
     accessToken,
     sshKeys,
+    sudoAccess,
+    userGroups,
+    setupScript,
+    cpuSettings,
+    cloudHostname,
     extraArguments,
 } : {
     connectionName: ConnectionName,
@@ -472,10 +483,15 @@ export async function domainCreate({
         userPassword,
         vmName,
         sshKeys,
+        sudoAccess,
+        userGroups,
+        setupScript,
+        cpuSettings,
+        cloudHostname,
         extraArguments,
     };
 
-    logDebug(`CREATE_VM(${vmName}): install_machine.py '${JSON.stringify(args)}'`);
+    logDebug(`CREATE_VM(${vmName}): install_machine.py`);
 
     const hashPasswords = async (args: DomainCreateScriptArgs): Promise<void> => {
         if (args.sourceType === CLOUD_IMAGE) {
@@ -868,7 +884,7 @@ export async function domainGetAll({ connectionName } : { connectionName: Connec
 
 const domainCapabilitiesPromises: Record<string, Promise<DomainCapabilities>> = {};
 
-function domainGetCapabilities({
+export function domainGetCapabilities({
     connectionName,
     arch,
     model
@@ -898,7 +914,7 @@ function domainGetCapabilities({
         };
     }
 
-    const key = `${arch}/${model}`;
+    const key = `${connectionName}/${arch}/${model}`;
     if (!domainCapabilitiesPromises[key])
         domainCapabilitiesPromises[key] = get();
     return domainCapabilitiesPromises[key];
@@ -952,6 +968,11 @@ export async function domainInstall({ vm } : { vm: VM }): Promise<string> {
         rootPassword: vm.metadata.rootPassword,
         userLogin: vm.metadata.userLogin,
         userPassword: vm.metadata.userPassword,
+        sshKeys: vm.metadata.sshKeys ? JSON.parse(vm.metadata.sshKeys) : [],
+        sudoAccess: vm.metadata.sudoAccess || 'none',
+        userGroups: vm.metadata.userGroups ? JSON.parse(vm.metadata.userGroups) : [],
+        setupScript: vm.metadata.setupScript || '',
+        cloudHostname: vm.metadata.cloudHostname,
         extraArguments: vm.metadata.extraArguments,
         type: "install",
         vmName: vm.name,

@@ -1,13 +1,16 @@
 #! /usr/bin/python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
+import base64
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import traceback
+import uuid
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from urllib.parse import urlparse
@@ -90,40 +93,86 @@ def prepare_unattended(args):
     yield params
 
 
+def cloud_config(args):
+    username = args.get('userLogin')
+    password = args.get('userPassword')
+    root_password = args.get('rootPassword')
+    keys = args.get('sshKeys') or []
+    sudo_access = args.get('sudoAccess', 'none')
+    groups = args.get('userGroups', [])
+    if not isinstance(groups, list) or any(
+        not isinstance(group, str) or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', group) for group in groups
+    ):
+        raise ValueError('Groups must be a list of Linux group names')
+    groups = list(dict.fromkeys(groups))
+    if groups and not username:
+        raise ValueError('Groups require a user login')
+    hostname = args.get('cloudHostname') or args['vmName']
+    if not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', hostname):
+        raise ValueError('Hostname must be a valid single DNS label')
+    if username and (username == 'root' or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', username)):
+        raise ValueError('User login must be a valid non-root Linux username')
+    if not username and (password or keys):
+        raise ValueError('User credentials require a user login')
+    if username and not (password or keys):
+        raise ValueError('User login requires a password or SSH key')
+    if sudo_access not in ('passwordless', 'password', 'none'):
+        raise ValueError('Invalid sudo access option')
+    if sudo_access == 'password' and not password:
+        raise ValueError('Sudo with password requires a user password')
+    if not isinstance(keys, list) or any(not isinstance(key, str) or '\n' in key or '\r' in key for key in keys):
+        raise ValueError('SSH keys must be single-line strings')
+    for value in (password, root_password):
+        if value and not re.fullmatch(r'\$[56]\$(?:rounds=[0-9]+\$)?[./a-zA-Z0-9]{1,16}\$[./a-zA-Z0-9]+', value):
+            raise ValueError('Cloud passwords must be crypt hashes')
+    config = {
+        'hostname': hostname,
+        'preserve_hostname': False,
+        'manage_etc_hosts': True,
+        'disable_root': not bool(root_password),
+        'ssh_pwauth': bool(password or root_password),
+    }
+    setup_script = args.get('setupScript', '')
+    if not isinstance(setup_script, str) or '\x00' in setup_script:
+        raise ValueError('Setup script must be text without NUL characters')
+    if setup_script.strip():
+        path = '/var/lib/cockpit-machines/setup.sh'
+        config['write_files'] = [{'path': path, 'owner': 'root:root', 'permissions': '0700',
+                                  'encoding': 'b64', 'content': base64.b64encode(setup_script.encode()).decode()}]
+        config['runcmd'] = [['/bin/bash', '-e', path]]
+    if username:
+        user = {'name': username, 'shell': '/bin/bash', 'lock_passwd': not bool(password)}
+        if password:
+            user['hashed_passwd'] = password
+        if groups:
+            config['groups'] = groups
+            user['groups'] = groups
+        if keys:
+            user['ssh_authorized_keys'] = keys
+        if sudo_access == 'passwordless':
+            user['sudo'] = ['ALL=(ALL) NOPASSWD:ALL']
+        elif sudo_access == 'password':
+            user['sudo'] = ['ALL=(ALL) PASSWD:ALL']
+        config['users'] = [user]
+    if root_password:
+        config['chpasswd'] = {'users': [{'name': 'root', 'password': root_password, 'type': 'hash'}], 'expire': False}
+    return config
+
+
 @contextmanager
 def prepare_cloud_init(args):
-    params = []
-    if args['sourceType'] == 'cloud' and (args['type'] == 'install' or args['startVm']):
-        params.append("--cloud-init")
-        user_data_file = tempfile.NamedTemporaryFile(
-            prefix="cockpit-machines-",
-            suffix="-user-data",
-            mode='w+'
-        )
+    if args['sourceType'] != 'cloud' or not (args['type'] == 'install' or args['startVm']):
+        yield []
+        return
+    config = cloud_config(args)
+    with (tempfile.NamedTemporaryFile(prefix="cockpit-machines-", suffix="-user-data", mode='w+') as user_data_file,
+          tempfile.NamedTemporaryFile(prefix="cockpit-machines-", suffix="-meta-data", mode='w+') as meta_data_file):
         user_data_file.write("#cloud-config\n")
-        if args['userLogin']:
-            user_data_file.write("users:\n")
-            user_data_file.write(f"  - name: {args['userLogin']}\n")
-            if 'sshKeys' in args and len(args['sshKeys']) > 0:
-                user_data_file.write("    ssh_authorized_keys:\n")
-                for key in args['sshKeys']:
-                    user_data_file.write(f"      - {key}\n")
-
-        if args['rootPassword'] or args['userPassword']:
-            # enable SSH password login if any password is set
-            user_data_file.write("ssh_pwauth: true\n")
-            user_data_file.write("chpasswd:\n")
-            user_data_file.write("  list: |\n")
-            if args['rootPassword']:
-                user_data_file.write(f"    root:{args['rootPassword']}\n")
-            if args['userPassword']:
-                user_data_file.write(f"    {args['userLogin']}:{args['userPassword']}\n")
-            user_data_file.write("  expire: False\n")
-
+        json.dump(config, user_data_file)
         user_data_file.flush()
-        params.append(f"user-data={user_data_file.name}")
-
-    yield params
+        json.dump({'instance-id': str(uuid.uuid4()), 'local-hostname': config['hostname']}, meta_data_file)
+        meta_data_file.flush()
+        yield ['--cloud-init', f'user-data={user_data_file.name},meta-data={meta_data_file.name}']
 
 
 def prepare_installation_source(args):
@@ -152,9 +201,31 @@ def prepare_installation_source(args):
     return params
 
 
+def prepare_cpu_params(settings):
+    if not isinstance(settings, dict):
+        raise ValueError('CPU settings must be an object')
+    for name in ('max', 'count', 'sockets', 'cores', 'threads'):
+        if type(settings.get(name)) is not int or not 1 <= settings[name] <= 65535:
+            raise ValueError('CPU counts must be positive integers')
+    topology_count = settings['sockets'] * settings['cores'] * settings['threads']
+    if settings['count'] > settings['max'] or topology_count != settings['max']:
+        raise ValueError('CPU count and topology must match the maximum')
+    mode = settings.get('mode')
+    if mode not in ('host-model', 'host-passthrough', 'custom'):
+        raise ValueError('Invalid CPU mode')
+    cpu = f'mode={mode}'
+    if mode == 'custom':
+        model = settings.get('model')
+        if not isinstance(model, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*', model):
+            raise ValueError('Invalid CPU model')
+        cpu += f',model={model}'
+    vcpus = (f"{settings['count']},maxvcpus={settings['max']},sockets={settings['sockets']},"
+             f"cores={settings['cores']},threads={settings['threads']}")
+    return ['--vcpus', vcpus, '--cpu', cpu]
+
+
 @contextmanager
 def prepare_virt_install_params(args):
-    logging.debug(args)
     with prepare_unattended(args) as unattended_params, prepare_cloud_init(args) as cloud_init_params:
         params = [
             "virt-install",
@@ -209,7 +280,9 @@ def prepare_virt_install_params(args):
         params += prepare_installation_source(args)
 
         # VCPUs
-        if 'vcpu' in args:
+        if args.get('cpuSettings') is not None:
+            params += prepare_cpu_params(args['cpuSettings'])
+        elif 'vcpu' in args:
             params += ['--vcpus', args['vcpu']]
 
         # Firmware
@@ -278,7 +351,7 @@ def inject_metadata(xml):
     root = ET.fromstring(xml)
     metadata = root.find('metadata')
     cockpit_machines_metadata = metadata.find('cockpit_machines:data', ns)
-    if cockpit_machines_metadata:
+    if cockpit_machines_metadata is not None:
         metadata.remove(cockpit_machines_metadata)
 
     has_install_phase = "true"
@@ -289,27 +362,31 @@ def inject_metadata(xml):
     if args['type'] == 'install' or args['startVm'] or args['sourceType'] == 'disk_image':
         has_install_phase = "false"
 
-    METADATA = f'''
-<cockpit_machines:data xmlns:cockpit_machines="https://github.com/cockpit-project/cockpit-machines"> \
-  <cockpit_machines:has_install_phase>{has_install_phase}</cockpit_machines:has_install_phase> \
-  <cockpit_machines:install_source_type>{args['sourceType']}</cockpit_machines:install_source_type> \
-  <cockpit_machines:install_source>{args['source']}</cockpit_machines:install_source> \
-  <cockpit_machines:os_variant>{args['os']}</cockpit_machines:os_variant> \
-'''
+    values = {
+        'has_install_phase': has_install_phase,
+        'install_source_type': args['sourceType'],
+        'install_source': args['source'],
+        'os_variant': args['os'],
+    }
     if has_install_phase == "true" and args['sourceType'] == 'cloud':
         if args['rootPassword']:
-            METADATA += f"<cockpit_machines:root_password>{args['rootPassword']}</cockpit_machines:root_password>"
+            values['root_password'] = args['rootPassword']
         if args['userLogin']:
-            METADATA += f"<cockpit_machines:user_login>{args['userLogin']}</cockpit_machines:user_login>"
+            values['user_login'] = args['userLogin']
         if args['userPassword']:
-            METADATA += f"<cockpit_machines:user_password>{args['userPassword']}</cockpit_machines:user_password>"
+            values['user_password'] = args['userPassword']
+        values['ssh_keys'] = json.dumps(args.get('sshKeys') or [])
+        values['sudo_access'] = args.get('sudoAccess', 'none')
+        values['user_groups'] = json.dumps(args.get('userGroups', []))
+        values['setup_script'] = args.get('setupScript', '')
+        values['cloud_hostname'] = args.get('cloudHostname') or args['vmName']
 
     if args['extraArguments']:
-        METADATA += f"<cockpit_machines:extra_arguments>{args['extraArguments']}</cockpit_machines:extra_arguments>"
+        values['extra_arguments'] = args['extraArguments']
 
-    METADATA += "</cockpit_machines:data>"
-
-    cockpit_machines_metadata_new = ET.fromstring(METADATA)
+    cockpit_machines_metadata_new = ET.Element(f"{{{ns['cockpit_machines']}}}data")
+    for key, value in values.items():
+        ET.SubElement(cockpit_machines_metadata_new, f"{{{ns['cockpit_machines']}}}{key}").text = value
     metadata.append(cockpit_machines_metadata_new)
 
     updated_xml = ET.tostring(root)
@@ -320,15 +397,12 @@ def inject_metadata(xml):
         virsh(args['connectionName'], "define", file.name)
 
 
-logging.basicConfig(level=logging.ERROR, format='%(message)s')
-
-args = json.loads(sys.stdin.read(), strict=False)
-
-logging.debug(args)
-
-if args['type'] == 'create':
-    create_vm(args)
-elif args['type'] == 'install':
-    install_vm(args)
-else:
-    raise NotImplementedError("unknown type " + args['type'])
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.ERROR, format='%(message)s')
+    args = json.loads(sys.stdin.read(), strict=False)
+    if args['type'] == 'create':
+        create_vm(args)
+    elif args['type'] == 'install':
+        install_vm(args)
+    else:
+        raise NotImplementedError("unknown type " + args['type'])

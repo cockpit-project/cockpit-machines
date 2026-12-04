@@ -333,6 +333,11 @@ export interface VMMetadata {
     rootPassword: optString;
     userLogin: optString;
     userPassword: optString;
+    sshKeys: optString;
+    sudoAccess: optString;
+    userGroups: optString;
+    setupScript: optString;
+    cloudHostname: optString;
     extraArguments: optString;
 }
 
