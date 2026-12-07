@@ -114,24 +114,6 @@ export function getHostDevElemBySource(domxml: string, source: HostDevSourceObje
     }
 }
 
-export function getIfaceElemByMac(domxml: string, mac: string): string | undefined {
-    const domainElem = getElem(domxml);
-
-    const devicesElem = domainElem.getElementsByTagName('devices')[0];
-    const ifaceElems = devicesElem.getElementsByTagName('interface');
-
-    if (ifaceElems) {
-        for (let i = 0; i < ifaceElems.length; i++) {
-            const ifaceElem = ifaceElems[i];
-            const macElem = ifaceElem.getElementsByTagName('mac')[0];
-            const address = macElem.getAttribute('address'); // identifier of the iface
-            if (address === mac) {
-                return new XMLSerializer().serializeToString(ifaceElem);
-            }
-        }
-    }
-}
-
 export function getDoc(xml: string): XMLDocument {
     const parser = new DOMParser();
     const xmlDoc: XMLDocument = parser.parseFromString(xml, "application/xml");
