@@ -156,17 +156,6 @@ export function isObjectEmpty(obj: object): boolean {
     return Object.keys(obj).length === 0;
 }
 
-export function arrayEquals(arr1: unknown[], arr2: unknown[]): boolean {
-    if (arr1.length !== arr2.length) {
-        return false;
-    }
-
-    const diff = arr1.filter((v, index) => {
-        return v !== arr2[index];
-    });
-    return diff.length === 0;
-}
-
 export function logDebug(...args: unknown[]): void {
     if (window.debugging === "all" || window.debugging?.includes("machines"))
         console.debug(...args);
@@ -692,24 +681,6 @@ function getVmDisksMap(vms: VM[], connectionName: ConnectionName): Record<string
 }
 
 /**
- * Returns a string which represent disk target of volume in VM using the said volume.
- */
-export function getStorageVolumeDiskTarget(vm: VM, storagePool: StoragePool, volumeName: string): optString {
-    const disks = vm.disks || [];
-    const targetPath = storagePool.target ? storagePool.target.path : '';
-    const volumePath = targetPath + '/' + volumeName;
-
-    for (const i in disks) {
-        const disk = disks[i];
-        if ((disk.type == 'volume' && disk.source.volume == volumeName && disk.source.pool == storagePool.name) ||
-            (disk.type == 'file' && disk.source.file == volumePath))
-            return disk.target;
-    }
-
-    return null;
-}
-
-/**
  * Returns a object of key-value pairs of Storage Volume names mapping
  * to arrays of VM names using the relevant Storage Volume
  */
@@ -936,16 +907,6 @@ export function getIfaceSourceName(iface: VMInterface): SourceName {
     };
 
     return mapper[iface.type || ""] && mapper[iface.type || ""](iface.source);
-}
-
-export function getStoragePoolPath(
-    storagePools: StoragePool[],
-    poolName: string,
-    connectionName: ConnectionName
-): optString {
-    const pool = storagePools.find(pool => pool.name === poolName && pool.connectionName === connectionName);
-
-    return pool?.target?.path;
 }
 
 export function vmSupportsExternalSnapshots(vm: VM): boolean {
