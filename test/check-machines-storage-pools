@@ -510,7 +510,7 @@ class TestMachinesStoragePools(machineslib.VirtualMachinesCase):
         mnt_exports = os.path.join(self.vm_tmpdir, "mnt_exports")
         self.restore_file("/etc/exports")
         m.execute(f"mkdir {nfs_pool} {mnt_exports}")
-        m.write("/etc/exports", f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check,fsid=0)")
+        m.write("/etc/exports", f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check)")
         m.execute(f"""
         systemctl restart nfs-server
         virsh pool-define-as nfs-pool --type netfs --target {nfs_pool} \
@@ -736,7 +736,7 @@ class TestMachinesStoragePools(machineslib.VirtualMachinesCase):
         m.execute(f"mkdir {nfs_pool} {mnt_exports}")
         self.write_file(
             "/etc/exports",
-            f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check,fsid=0)",
+            f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check)",
             append=True)
         m.execute("systemctl restart nfs-server")
 
