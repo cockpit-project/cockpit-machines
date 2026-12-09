@@ -438,7 +438,7 @@ export class VmNetworkTab extends React.Component<VmNetworkTabProps, VmNetworkTa
                     // causing a confusing view where the UI shows a redundant "Domain not found error"
                     // and the regular VM doesn't exist page, at the same time.
                     const domainNotFound = domifaddressAllSources.some(promise =>
-                        promise.status === 'rejected' && promise.reason?.message.startsWith("Domain not found:")
+                        promise.status === 'rejected' && promise.reason?.message?.startsWith("Domain not found:")
                     );
 
                     if (allRejected && !domainNotFound) {
