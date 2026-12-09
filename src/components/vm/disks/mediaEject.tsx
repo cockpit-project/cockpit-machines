@@ -53,7 +53,7 @@ export const MediaEjectModal = ({
             params.pool = disk.source.pool || "";
             params.volume = disk.source.volume || "";
         } else {
-            setDialogErrorDetail(`Disk ejection is not supported for ${disk.type} disks`);
+            setDialogErrorDetail(cockpit.format(_("Disk ejection is not supported for $0 disks"), disk.type));
             return;
         }
 
