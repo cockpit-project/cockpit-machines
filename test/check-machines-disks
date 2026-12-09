@@ -858,7 +858,7 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         nfs_pool = os.path.join(self.vm_tmpdir, "nfs_pool")
         mnt_exports = os.path.join(self.vm_tmpdir, "mnt_exports")
         m.execute(f"mkdir {nfs_pool} {mnt_exports}")
-        m.write("/etc/exports", f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check,fsid=0)")
+        m.write("/etc/exports", f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check)")
         m.execute(f"""
         systemctl restart nfs-server
         # HACK: end grace period to avoid one minute timeout waiting on qemu-img to acquire a lock
