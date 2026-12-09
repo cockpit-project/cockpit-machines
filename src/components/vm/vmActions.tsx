@@ -159,6 +159,16 @@ const onAddTPM = async (vm: VM) => {
     }
 };
 
+let virtCloneAvailablePromise: Promise<boolean> | null = null;
+
+function isVirtCloneAvailable(): Promise<boolean> {
+    if (!virtCloneAvailablePromise) {
+        virtCloneAvailablePromise = cockpit.script('type virt-clone', [], { err: 'ignore' })
+                .then(() => true, () => false);
+    }
+    return virtCloneAvailablePromise;
+}
+
 export const VmActions = ({
     vm,
     vms,
@@ -172,8 +182,7 @@ export const VmActions = ({
     const [virtCloneAvailable, setVirtCloneAvailable] = useState(false);
 
     useEffect(() => {
-        cockpit.script('type virt-clone', [], { err: 'ignore' })
-                .then(() => setVirtCloneAvailable(true));
+        isVirtCloneAvailable().then(setVirtCloneAvailable);
     }, []);
 
     const id = `${vmId(vm.name)}-${vm.connectionName}`;
