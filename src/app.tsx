@@ -283,7 +283,7 @@ const AppNetworks = () => {
     return (
         <>
             {getInlineNotifications()}
-            <NetworkList networks={networks} />;
+            <NetworkList networks={networks} />
         </>
     );
 };
