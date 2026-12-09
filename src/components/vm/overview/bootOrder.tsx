@@ -273,12 +273,9 @@ class BootOrderModal extends React.Component<BootOrderModalProps, BootOrderModal
     }
 
     onToggleDevice(device: BootOrderDevice) {
-        // create new array so we don't edit state
-        const devices = [...this.state.devices];
-
-        devices[devices.indexOf(device)].checked = !devices[devices.indexOf(device)].checked;
-
-        this.setState({ devices });
+        this.setState(prevState => ({
+            devices: prevState.devices.map(d => d === device ? { ...d, checked: !d.checked } : d),
+        }));
     }
 
     moveUp(device: BootOrderDevice) {
