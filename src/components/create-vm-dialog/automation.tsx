@@ -403,7 +403,7 @@ export function init_Automation(): AutomationValue {
         },
         sshKeys: [],
         extraArgs: "",
-        sudoAccess: 'passwordless',
+        sudoAccess: 'none',
         userGroups: '',
         setupScript: '',
         cloudHostname: "",

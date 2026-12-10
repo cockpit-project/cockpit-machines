@@ -1068,7 +1068,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                                storage_size=10, storage_size_unit='MiB', user_login='clouduser',
                                ssh_keys=[ED25519_PUB], create_and_run=False)
         dialog.open().fill()
-        b.wait_val('#cloud-sudo-access', 'passwordless')
+        b.wait_val('#cloud-sudo-access', 'none')
         b.wait_attr('#cloud-sudo-access option[value="password"]', 'disabled', '')
         dialog.set_TextInput('automation.users.userPassword', 'cloud-test-password')
         b.wait_not_present('#cloud-sudo-access option[value="password"]:disabled')
@@ -1077,7 +1077,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
         b.click(dialog.ouia('dialog-edit'))
         b.wait_in_text(dialog.helper_text('automation.sudoAccess'),
                        'Set a user password or select another sudo access option')
-        b.set_val('#cloud-sudo-access', 'passwordless')
+        b.set_val('#cloud-sudo-access', 'none')
         b.click('#pf-tab-0-details-tab')
         b.click('#create-vm-cpu')
         b.wait_visible('#machines-cpu-modal-dialog')
@@ -1131,7 +1131,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                      ssh_keys=None,
                      ssh_key_invalid=False,
                      expected_ssh_keys=None,
-                     sudo_access='passwordless', user_groups='', setup_script='',
+                     sudo_access='none', user_groups='', setup_script='',
                      storage_pool=NEW_VOLUME_QCOW2, storage_volume='',
                      create_and_run=False,
                      delete=True,
@@ -1646,6 +1646,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
 
                 if self.sourceType == "cloud":
                     if self.user_login:
+                        b.wait_val('#cloud-sudo-access', 'none')
                         b.set_val('#cloud-sudo-access', self.sudo_access)
                     if self.user_groups:
                         self.set_TextInput('automation.userGroups', self.user_groups)
