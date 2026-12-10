@@ -35,7 +35,7 @@ import {
 } from "./createVmDialogUtils.js";
 
 import { domainCreate } from '../../libvirtApi/domain.js';
-import { storagePoolRefresh, storagePoolGetAll } from '../../libvirtApi/storagePool.js';
+import { storagePoolGetAll } from '../../libvirtApi/storagePool.js';
 import { getOsInfoList } from '../../libvirtApi/common.js';
 import { appState } from '../../state';
 
@@ -52,6 +52,7 @@ import {
     AutomationValue, init_Automation, update_Automation_os, validate_Automation,
     Automation
 } from "./automation";
+import { createNewDiskImageLocation, getNewDiskImagePath } from '../common/storage';
 
 import './createVmDialog.css';
 
@@ -141,7 +142,7 @@ export const CreateVmModal = ({
 
         return {
             name: initialName || "",
-            details: init_Details(defaultSourceType, initialSource || "", initialOS || "", osInfoList),
+            details: await init_Details(defaultSourceType, initialSource || "", initialOS || "", osInfoList),
             automation: init_Automation(),
             osInfoList
         };
@@ -163,13 +164,27 @@ export const CreateVmModal = ({
     }
 
     async function onCreateClicked(values: CreateVmModalValues, variant: "run" | "edit") {
-        const { storagePools } = appState;
         const { details, automation } = values;
         const { source } = details;
         const vmName = isEmpty(values.name.trim()) ? values.details.suggestedName : values.name;
 
         const users = automation.users;
         const unattendedInstallation = !(source.type === CLOUD_IMAGE) && !!(users.rootPassword || users.userLogin || users.userPassword);
+
+        let storageDisk = null;
+        let storageSize = null;
+        let storageFormat = null;
+        if (details.storage.mode == "create-new") {
+            const params = details.storage.create_new;
+            await createNewDiskImageLocation(params);
+            storageDisk = await getNewDiskImagePath(params, vmName);
+            storageSize = convertToUnit(params.size.size, params.size.unit, units.GiB);
+            storageFormat = details.storage.create_new.name.format;
+        } else if (details.storage.mode == "use-existing") {
+            const params = details.storage.use_existing;
+            storageDisk = params.file;
+        }
+
         const vmParams = {
             connectionName: details.connectionName,
             vmName,
@@ -179,9 +194,9 @@ export const CreateVmModal = ({
             osVersion: source.os ? source.os.version : '',
             profile: automation.profile,
             memorySize: Math.ceil(convertToUnit(details.memory.size, details.memory.unit, units.MiB)),
-            storageSize: convertToUnit(details.storage.newSize.size, details.storage.newSize.unit, units.GiB),
-            storagePool: details.storage.storagePoolName,
-            storageVolume: details.storage.storageVolume,
+            storageDisk,
+            storageSize,
+            storageFormat,
             unattended: unattendedInstallation,
             userPassword: users.userPassword,
             rootPassword: users.rootPassword,
@@ -192,19 +207,17 @@ export const CreateVmModal = ({
             extraArguments: automation.extraArgs,
         };
 
-        domainCreate(vmParams).then(() => {
-            if (details.storage.storagePoolName === "NewVolumeQCOW2" || details.storage.storagePoolName === "NewVolumeRAW") {
-                const storagePool = storagePools.find(pool => pool.connectionName === details.connectionName && pool.name === "default");
-                if (storagePool)
-                    storagePoolRefresh({ connectionName: storagePool.connectionName, objPath: storagePool.id });
-            }
-        }, (exception) => {
-            console.error(`spawn 'vm creation' returned error: "${JSON.stringify(exception)}"`);
-            appState.addNotification({
-                text: cockpit.format(_("Creation of VM $0 failed"), vmParams.vmName),
-                detail: exception.message.split(/Traceback(.+)/)[0],
-            });
-        });
+        console.log("PARAM", JSON.stringify(vmParams));
+
+        domainCreate(vmParams)
+                .catch(
+                    exception => {
+                        console.error(`spawn 'vm creation' returned error: "${JSON.stringify(exception)}"`);
+                        appState.addNotification({
+                            text: cockpit.format(_("Creation of VM $0 failed"), vmParams.vmName),
+                            detail: exception.message.split(/Traceback(.+)/)[0],
+                        });
+                    });
 
         if (variant == "edit") {
             cockpit.location.go(["vm"], {
