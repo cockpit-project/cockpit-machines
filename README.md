@@ -2,9 +2,6 @@
 
 This is the [Cockpit](https://cockpit-project.org/) user interface for virtual machines.
 
-See [Cloud-image provisioning](CLOUD_PROVISIONING.md) for account, sudo, groups,
-hostname, setup-script, and creation-time CPU configuration.
-
 ## Technologies
 
 - [libvirt-dbus](https://libvirt.org/dbus.html) for enumerating machines, getting status
