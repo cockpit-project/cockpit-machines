@@ -7,7 +7,7 @@
 import React, { useState } from 'react';
 import cockpit from 'cockpit';
 
-import type { optString, VM } from '../../../types';
+import type { CPUSettings, optString, VM } from '../../../types';
 
 import { Button } from "@patternfly/react-core/dist/esm/components/Button";
 import { Form, FormGroup } from "@patternfly/react-core/dist/esm/components/Form";
@@ -47,17 +47,19 @@ const clamp = (value: number, max: number, min: number) => {
     return value < min || isNaN(value) ? min : (value > max ? max : value);
 };
 
-export const CPUModal = ({
+export const CPUDialog = ({
     vm,
     maxVcpu,
-    models
+    models,
+    onSave,
+    onClose,
 } : {
-    vm: VM,
+    vm: Pick<VM, 'name' | 'state' | 'vcpus' | 'cpu'>,
     maxVcpu: optString,
     models: string[],
+    onSave: (settings: CPUSettings) => Promise<void>,
+    onClose: () => void,
 }) => {
-    const Dialogs = useDialogs();
-
     function getInt(val: optString, def: number) {
         return val ? parseInt(val) : def;
     }
@@ -184,38 +186,13 @@ export const CPUModal = ({
         setThreads(stateDelta.threads);
     }
 
-    async function saveTopology() {
-        try {
-            await virtXmlEdit(vm, "vcpu", 1, {
-                maxvcpus: max,
-                vcpu: {
-                    current: count,
-                },
-                sockets,
-                cores,
-                threads
-            });
-            Dialogs.close();
-        } catch (exc) {
-            setError({
-                dialogError: _("vCPU and CPU topology settings could not be saved"),
-                dialogErrorDetail: String(exc)
-            });
-        }
-    }
-
-    // First we need to update CPU mode, since libvirt resets topology upon mode/model change
     async function saveCPUMode() {
         setIsLoading(true);
         try {
-            await virtXmlEdit(vm, "cpu", 1, {
-                clearxml: true,
-                model: cpuModel,
-                mode: cpuMode,
-            });
-            await saveTopology();
+            await onSave({ max, count, sockets, cores, threads, mode: cpuMode, model: cpuModel });
+            onClose();
         } catch (exc) {
-            setError({ dialogError: _("CPU mode could not be saved"), dialogErrorDetail: String(exc) });
+            setError({ dialogError: _("CPU settings could not be saved"), dialogErrorDetail: String(exc) });
         }
         setIsLoading(false);
     }
@@ -328,19 +305,40 @@ export const CPUModal = ({
     );
 
     return (
-        <Modal position="top" variant="small" id='machines-cpu-modal-dialog' isOpen onClose={Dialogs.close}>
+        <Modal position="top" variant="small" id='machines-cpu-modal-dialog' isOpen onClose={onClose}>
             <ModalHeader title={cockpit.format(_("$0 CPU details"), vm.name)} />
             <ModalBody>
                 { defaultBody }
             </ModalBody>
             <ModalFooter>
-                <Button id='machines-cpu-modal-dialog-apply' variant='primary' onClick={saveCPUMode} isDisabled={isLoading} isLoading={isLoading}>
+                <Button id='machines-cpu-modal-dialog-apply' variant='primary' onClick={saveCPUMode} isDisabled={isLoading || max < 1 || count < 1 || count > max || sockets * cores * threads !== max} isLoading={isLoading}>
                     {_("Apply")}
                 </Button>
-                <Button id='machines-cpu-modal-dialog-cancel' variant='link' onClick={Dialogs.close}>
+                <Button id='machines-cpu-modal-dialog-cancel' variant='link' onClick={onClose}>
                     {_("Cancel")}
                 </Button>
             </ModalFooter>
         </Modal>
+    );
+};
+
+export const CPUModal = ({ vm, maxVcpu, models }: { vm: VM, maxVcpu: optString, models: string[] }) => {
+    const Dialogs = useDialogs();
+    return (
+        <CPUDialog
+            vm={vm}
+            maxVcpu={maxVcpu}
+            models={models}
+            onClose={Dialogs.close}
+            onSave={async settings => {
+                await virtXmlEdit(vm, "cpu", 1, { clearxml: true, model: settings.model, mode: settings.mode });
+                await virtXmlEdit(vm, "vcpu", 1, {
+                    maxvcpus: settings.max,
+                    vcpu: { current: settings.count },
+                    sockets: settings.sockets,
+                    cores: settings.cores,
+                    threads: settings.threads,
+                });
+            }} />
     );
 };

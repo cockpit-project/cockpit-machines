@@ -6,11 +6,12 @@
 
 import React, { useState } from 'react';
 
-import type { ConnectionName, OSInfo } from '../../types';
+import type { ConnectionName, CPUSettings, DomainCapabilities, OSInfo } from '../../types';
 import { useDialogs } from 'dialogs';
 
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex";
-import { Form, FormSection } from "@patternfly/react-core/dist/esm/components/Form";
+import { Form, FormGroup, FormSection } from "@patternfly/react-core/dist/esm/components/Form";
+import { Alert } from "@patternfly/react-core/dist/esm/components/Alert";
 import {
     Modal, ModalBody, ModalFooter, ModalHeader
 } from '@patternfly/react-core/dist/esm/components/Modal';
@@ -34,7 +35,8 @@ import {
     needsRHToken,
 } from "./createVmDialogUtils.js";
 
-import { domainCreate } from '../../libvirtApi/domain.js';
+import { domainCreate, domainGetCapabilities } from '../../libvirtApi/domain.js';
+import { CPUDialog } from '../vm/overview/cpuModal';
 import { storagePoolRefresh, storagePoolGetAll } from '../../libvirtApi/storagePool.js';
 import { getOsInfoList } from '../../libvirtApi/common.js';
 import { appState } from '../../state';
@@ -62,6 +64,8 @@ interface CreateVmModalValues {
     details: DetailsValue,
     automation: AutomationValue,
     osInfoList: OSInfo[],
+    cpuSettings: CPUSettings | null,
+    cpuConnection: ConnectionName | null,
 }
 
 function isUnattendedInstallation(values: CreateVmModalValues): boolean {
@@ -103,6 +107,9 @@ export const CreateVmModal = ({
 }) => {
     const Dialogs = useDialogs();
     const [activeTabKey, setActiveTabKey] = useState<string | number>(0);
+    const [cpuEditor, setCpuEditor] = useState<{ connectionName: ConnectionName, capabilities: DomainCapabilities } | null>(null);
+    const [cpuLoading, setCpuLoading] = useState(false);
+    const [cpuError, setCpuError] = useState<string | null>(null);
 
     async function init(): Promise<CreateVmModalValues> {
         async function poolGetAll(connectionName: ConnectionName) {
@@ -143,6 +150,8 @@ export const CreateVmModal = ({
             name: initialName || "",
             details: init_Details(defaultSourceType, initialSource || "", initialOS || "", osInfoList),
             automation: init_Automation(),
+            cpuSettings: null,
+            cpuConnection: null,
             osInfoList
         };
     }
@@ -156,6 +165,8 @@ export const CreateVmModal = ({
                 return _("Name must not be empty");
             else if (appState.vms.some(vm => vm.name === name && vm.connectionName == dlg.values.details.connectionName))
                 return cockpit.format(_("VM $0 already exists"), name);
+            else if (dlg.values.details.source.type === CLOUD_IMAGE && !dlg.values.automation.cloudHostname && !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(name))
+                return _("Set a valid hostname in Automation when the VM name is not a valid hostname");
         });
 
         validate_Details(dlg.field("details"));
@@ -166,7 +177,7 @@ export const CreateVmModal = ({
         const { storagePools } = appState;
         const { details, automation } = values;
         const { source } = details;
-        const vmName = isEmpty(values.name.trim()) ? values.details.suggestedName : values.name;
+        const vmName = isEmpty(values.name.trim()) ? values.details.suggestedName.trim() : values.name.trim();
 
         const users = automation.users;
         const unattendedInstallation = !(source.type === CLOUD_IMAGE) && !!(users.rootPassword || users.userLogin || users.userPassword);
@@ -187,6 +198,11 @@ export const CreateVmModal = ({
             rootPassword: users.rootPassword,
             userLogin: users.userLogin,
             sshKeys: automation.sshKeys.map(key => key.text),
+            sudoAccess: source.type === CLOUD_IMAGE && users.userLogin ? automation.sudoAccess : 'none',
+            userGroups: automation.userGroups.trim() ? [...new Set(automation.userGroups.split(',').map(group => group.trim()))] : [],
+            setupScript: source.type === CLOUD_IMAGE ? automation.setupScript : '',
+            cpuSettings: values.cpuConnection === details.connectionName ? values.cpuSettings ?? undefined : undefined,
+            cloudHostname: automation.cloudHostname,
             startVm: variant == "run",
             accessToken: source.accessToken,
             extraArguments: automation.extraArgs,
@@ -216,6 +232,22 @@ export const CreateVmModal = ({
     }
 
     const dlg = useDialogState_async(init, validate);
+
+    async function openCPUDialog() {
+        if (!(dlg instanceof DialogState))
+            return;
+        setCpuLoading(true);
+        setCpuError(null);
+        const connectionName = dlg.values.details.connectionName;
+        try {
+            const capabilities = await domainGetCapabilities({ connectionName, arch: '', model: '' });
+            setCpuEditor({ connectionName, capabilities });
+        } catch (error) {
+            setCpuError(String(error));
+        } finally {
+            setCpuLoading(false);
+        }
+    }
 
     let dialogBody;
 
@@ -267,6 +299,14 @@ export const CreateVmModal = ({
                                     }
                                     osInfoList={dlg.values.osInfoList}
                                 />
+                                <FormGroup label={_("CPUs")}>
+                                    <Button id="create-vm-cpu" variant="link" isInline onClick={openCPUDialog} isLoading={cpuLoading} isDisabled={cpuLoading}>
+                                        {dlg.values.cpuSettings && dlg.values.cpuConnection === dlg.values.details.connectionName
+                                            ? cockpit.format(_("$0 vCPUs, $1"), dlg.values.cpuSettings.count, dlg.values.cpuSettings.model || dlg.values.cpuSettings.mode)
+                                            : _("Configure CPUs")}
+                                    </Button>
+                                    {cpuError && <Alert isInline variant="danger" title={cpuError} />}
+                                </FormGroup>
                             </FormSection>
                         </Tab>
                         <Tab
@@ -294,6 +334,37 @@ export const CreateVmModal = ({
     }
 
     const handleClose = onClose ?? Dialogs.close;
+
+    if (cpuEditor && dlg instanceof DialogState) {
+        const settings = dlg.values.cpuConnection === cpuEditor.connectionName && dlg.values.cpuSettings
+            ? dlg.values.cpuSettings
+            : { max: 1, count: 1, sockets: 1, cores: 1, threads: 1, mode: 'host-passthrough', model: undefined };
+        return (
+            <CPUDialog
+                vm={{
+                    name: dlg.values.name || dlg.values.details.suggestedName || _("New VM"),
+                    state: 'shut off',
+                    vcpus: { max: String(settings.max), count: String(settings.count), placement: 'static' },
+                    cpu: {
+                        mode: settings.mode,
+                        model: settings.model,
+                        topology: {
+                            sockets: String(settings.sockets),
+                            cores: String(settings.cores),
+                            threads: String(settings.threads),
+                        },
+                    },
+                }}
+                maxVcpu={cpuEditor.capabilities.maxVcpu}
+                models={cpuEditor.capabilities.cpuModels}
+                onClose={() => setCpuEditor(null)}
+                onSave={async settings => {
+                    dlg.field("cpuSettings").set(settings);
+                    dlg.field("cpuConnection").set(cpuEditor.connectionName);
+                }}
+            />
+        );
+    }
 
     const unattendedInstallation = dlg instanceof DialogState && isUnattendedInstallation(dlg.values);
     const downloadingIsDisabled = dlg instanceof DialogState && downloadingDisabled(dlg.values);

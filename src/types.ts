@@ -257,6 +257,16 @@ export interface VMOsBoot {
     type: string;
 }
 
+export interface CPUSettings {
+    max: number;
+    count: number;
+    sockets: number;
+    cores: number;
+    threads: number;
+    mode: string;
+    model?: optString;
+}
+
 export interface VMCpu {
     mode: string;
     model?: optString;
@@ -323,6 +333,11 @@ export interface VMMetadata {
     rootPassword: optString;
     userLogin: optString;
     userPassword: optString;
+    sshKeys: optString;
+    sudoAccess: optString;
+    userGroups: optString;
+    setupScript: optString;
+    cloudHostname: optString;
     extraArguments: optString;
 }
 

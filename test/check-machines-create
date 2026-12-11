@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
 # Copyright (C) 2021 Red Hat, Inc.
+import base64
 import contextlib
+import json
 import math
 import os
 import re
+import shlex
 import string
 import time
 import urllib
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
@@ -393,6 +397,14 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                                                                     user_login="foo",
                                                                     root_password="dogsaremybestfr13nds",
                                                                     create_and_run=False))
+
+        for sudo_access in ('passwordless', 'password', 'none'):
+            runner.createCloudBaseImageTest(TestMachinesCreate.VmDialog(
+                self, sourceType='cloud', storage_size=10, storage_size_unit='MiB',
+                location=config.VALID_DISK_IMAGE_PATH, os_name=config.FEDORA_28,
+                os_short_id=config.FEDORA_28_SHORTID, user_password='cloud-test-password', user_login='clouduser',
+                ssh_keys=[ED25519_PUB], sudo_access=sudo_access, user_groups='operators, developers, operators',
+                setup_script='printf "%s\\n" "root setup <&>"\nid clouduser\n', create_and_run=False))
 
         # Test using a cloud image without setting the cloud init options
         # https://bugzilla.redhat.com/show_bug.cgi?id=1978206
@@ -1046,6 +1058,55 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
 
         CENTOS_7 = 'CentOS 7'
 
+    def testCreateCPU(self):
+        b = self.browser
+        config = self.TestCreateConfig
+        runner = self.CreateVmRunner(self)
+        self.login_and_go('/machines')
+        self.waitPageInit()
+        dialog = self.VmDialog(self, sourceType='cloud', location=config.VALID_DISK_IMAGE_PATH,
+                               storage_size=10, storage_size_unit='MiB', user_login='clouduser',
+                               ssh_keys=[ED25519_PUB], create_and_run=False)
+        dialog.open().fill()
+        b.wait_val('#cloud-sudo-access', 'none')
+        b.wait_attr('#cloud-sudo-access option[value="password"]', 'disabled', '')
+        dialog.set_TextInput('automation.users.userPassword', 'cloud-test-password')
+        b.wait_not_present('#cloud-sudo-access option[value="password"]:disabled')
+        b.set_val('#cloud-sudo-access', 'password')
+        dialog.set_TextInput('automation.users.userPassword', '')
+        b.click(dialog.ouia('dialog-edit'))
+        b.wait_in_text(dialog.helper_text('automation.sudoAccess'),
+                       'Set a user password or select another sudo access option')
+        b.set_val('#cloud-sudo-access', 'none')
+        b.click('#pf-tab-0-details-tab')
+        b.click('#create-vm-cpu')
+        b.wait_visible('#machines-cpu-modal-dialog')
+        b.wait_val('select[aria-label="Mode"]', 'host-passthrough')
+        b.set_val('select[aria-label="Mode"]', 'qemu64')
+        b.set_input_text('#machines-vcpu-max-field input', '4')
+        b.set_input_text('#machines-vcpu-count-field input', '2')
+        b.set_val('#socketsSelect', '1')
+        b.set_val('#coresSelect', '2')
+        b.wait_val('#threadsSelect', '2')
+        b.click('#machines-cpu-modal-dialog-apply')
+        b.wait_visible('#create-vm-dialog')
+        b.wait_val(dialog.field('name'), dialog.name)
+        b.wait_in_text('#create-vm-cpu', '2 vCPUs, qemu64')
+        b.click('#create-vm-cpu')
+        b.wait_val('#machines-vcpu-count-field input', '2')
+        b.set_input_text('#machines-vcpu-count-field input', '3')
+        b.click('#machines-cpu-modal-dialog-cancel')
+        b.wait_in_text('#create-vm-cpu', '2 vCPUs, qemu64')
+        dialog.createAndVerifyVirtInstallArgsCloudInit()
+        domain = ET.fromstring(self.machine.execute(f'virsh dumpxml {dialog.name}'))
+        self.assertEqual(domain.find('vcpu').text, '4')
+        self.assertEqual(domain.find('vcpu').get('current'), '2')
+        self.assertEqual(domain.find('cpu').get('mode'), 'custom')
+        self.assertEqual(domain.find('cpu/model').text, 'qemu64')
+        topology = domain.find('cpu/topology')
+        self.assertEqual([topology.get(key) for key in ('sockets', 'cores', 'threads')], ['1', '2', '2'])
+        runner._deleteVm(dialog).checkEnvIsEmpty()
+
     class VmDialog(machineslib.MachinesDialogHelpers):
         vmId = 0
 
@@ -1070,6 +1131,7 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                      ssh_keys=None,
                      ssh_key_invalid=False,
                      expected_ssh_keys=None,
+                     sudo_access='none', user_groups='', setup_script='',
                      storage_pool=NEW_VOLUME_QCOW2, storage_volume='',
                      create_and_run=False,
                      delete=True,
@@ -1125,6 +1187,9 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
             self.ssh_keys = ssh_keys
             self.ssh_key_invalid = ssh_key_invalid
             self.expected_ssh_keys = expected_ssh_keys
+            self.sudo_access = sudo_access
+            self.user_groups = user_groups
+            self.setup_script = setup_script
             self.create_and_run = create_and_run or is_unattended
             self.storage_pool = storage_pool
             self.storage_volume = storage_volume
@@ -1353,19 +1418,54 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
 
             testlib.wait(lambda: self.machine.execute(virt_install_cmd), delay=3)
             virt_install_cmd_out = self.machine.execute(virt_install_cmd)
-            if self.user_login or self.user_password:
-                self.assertIn("--cloud-init user-data=", virt_install_cmd_out)
-                # parse the file
-                user_data_path = virt_install_cmd_out.split("user-data=", 1)[1].split()[0]
-                user_data = self.machine.execute("cat " + user_data_path)
-
+            self.assertIn("--cloud-init user-data=", virt_install_cmd_out)
+            cloud_args = virt_install_cmd_out.split('--cloud-init ', 1)[1].split()[0]
+            paths = dict(option.split('=', 1) for option in cloud_args.split(','))
+            user_data_text = self.machine.execute('cat ' + paths['user-data'])
+            user_data = json.loads(user_data_text.split('\n', 1)[1])
+            metadata = json.loads(self.machine.execute('cat ' + paths['meta-data']))
+            self.assertEqual(str(uuid.UUID(metadata['instance-id'])), metadata['instance-id'])
+            self.assertEqual(metadata['local-hostname'], self.name)
+            domain = ET.fromstring(self.machine.execute(f'virsh dumpxml {self.name}'))
+            seed = domain.find("devices/disk[@device='cdrom']/source").get('file')
+            mountpoint = f'/tmp/cloud-seed-{self.name}'
+            seed_copy = f'/tmp/cloud-seed-{self.name}.iso'
+            copy_seed = (
+                'import os, shutil; from pathlib import Path; '
+                f'pid = Path("/run/libvirt/qemu/{self.name}.pid").read_text().strip(); '
+                'descriptors = Path("/proc/" + pid + "/fd").iterdir(); '
+                f'matches = [p for p in descriptors if os.readlink(p).removesuffix(" (deleted)") == {seed!r}]; '
+                'assert matches; '
+                f'shutil.copyfile(matches[0], {seed_copy!r})'
+            )
+            self.machine.execute('python3 -c ' + shlex.quote(copy_seed))
+            seed_metadata = self.machine.execute(
+                f'mkdir -p {mountpoint}; mount -o loop,ro {seed_copy} {mountpoint}; '
+                f'trap "umount {mountpoint}; rmdir {mountpoint}; rm -f {seed_copy}" EXIT; '
+                f'test -s {mountpoint}/user-data; cat {mountpoint}/meta-data')
+            self.assertEqual(json.loads(seed_metadata), metadata)
+            if self.user_login:
+                user = user_data['users'][0]
+                self.assertEqual(user['name'], self.user_login)
+                expected_sudo = {'passwordless': ['ALL=(ALL) NOPASSWD:ALL'],
+                                 'password': ['ALL=(ALL) PASSWD:ALL'], 'none': None}
+                self.assertEqual(user.get('sudo'), expected_sudo[self.sudo_access])
                 if self.user_password:
-                    self.assertIn("\nssh_pwauth: true", user_data)
+                    self.assertTrue(user_data['ssh_pwauth'])
+                    self.assertTrue(user['hashed_passwd'].startswith('$5$'))
+                    self.assertFalse(user['lock_passwd'])
+                if self.user_groups:
+                    groups = list(dict.fromkeys(group.strip() for group in self.user_groups.split(',')))
+                    self.assertEqual(user_data['groups'], groups)
+                    self.assertEqual(user['groups'], groups)
+            if self.setup_script:
+                self.assertEqual(base64.b64decode(user_data['write_files'][0]['content']).decode(), self.setup_script)
+                self.assertEqual(user_data['runcmd'], [['/bin/bash', '-e', '/var/lib/cockpit-machines/setup.sh']])
 
             ssh_keys = self.expected_ssh_keys or self.ssh_keys
             if ssh_keys is not None:
                 for key in ssh_keys:
-                    self.assertIn("- " + key, user_data)
+                    self.assertIn(key.rstrip('\r\n'), user_data['users'][0]['ssh_authorized_keys'])
 
             # --unattended option is conflicting with --cloud-init option,
             # resulting --cloud-init user_data being ignored
@@ -1545,6 +1645,13 @@ class TestMachinesCreate(machineslib.VirtualMachinesCase):
                     b.wait_visible(self.apply_button() + ":not(disabled)")
 
                 if self.sourceType == "cloud":
+                    if self.user_login:
+                        b.wait_val('#cloud-sudo-access', 'none')
+                        b.set_val('#cloud-sudo-access', self.sudo_access)
+                    if self.user_groups:
+                        self.set_TextInput('automation.userGroups', self.user_groups)
+                    if self.setup_script:
+                        b.set_input_text('#cloud-setup-script', self.setup_script)
                     b.wait_not_present(self.field("automation.extraArgs"))
                 else:
                     b.wait_visible(self.field("automation.extraArgs"))
