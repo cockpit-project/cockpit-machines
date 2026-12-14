@@ -362,6 +362,11 @@ export function parseDomainDumpxml(connectionName: ConnectionName, domXml: strin
             rootPassword: parseDumpxmlMachinesMetadataElement(metadataElem, 'root_password'),
             userLogin: parseDumpxmlMachinesMetadataElement(metadataElem, 'user_login'),
             userPassword: parseDumpxmlMachinesMetadataElement(metadataElem, 'user_password'),
+            sshKeys: parseDumpxmlMachinesMetadataElement(metadataElem, 'ssh_keys'),
+            sudoAccess: parseDumpxmlMachinesMetadataElement(metadataElem, 'sudo_access'),
+            userGroups: parseDumpxmlMachinesMetadataElement(metadataElem, 'user_groups'),
+            setupScript: parseDumpxmlMachinesMetadataElement(metadataElem, 'setup_script'),
+            cloudHostname: parseDumpxmlMachinesMetadataElement(metadataElem, 'cloud_hostname'),
             extraArguments: parseDumpxmlMachinesMetadataElement(metadataElem, 'extra_arguments'),
         },
 

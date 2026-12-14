@@ -72,6 +72,9 @@ Rules configuration can be found in the `.stylelintrc.json` file.
 
 # Running tests locally
 
+Run `make check-cloud-provisioning` for the provisioning regression tests without
+a VM. These also run as part of `make codecheck` and `make check`.
+
 Run `make vm` to build an RPM and install it into a standard Cockpit test VM.
 This will be `fedora-40` by default. You can set `$TEST_OS` to use a different
 image, for example

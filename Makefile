@@ -196,7 +196,10 @@ vm: $(VM_IMAGE)
 print-vm:
 	@echo $(VM_IMAGE)
 
-codecheck: test/common $(NODE_MODULES_TEST)
+check-cloud-provisioning:
+	python3 test/test_cloud_provisioning.py -v
+
+codecheck: test/common $(NODE_MODULES_TEST) check-cloud-provisioning
 	test/common/static-code
 
 # convenience target to setup all the bits needed for the integration tests
@@ -205,7 +208,7 @@ prepare-check: $(NODE_MODULES_TEST) $(VM_IMAGE) test/common test/reference
 
 # run the browser integration tests
 # this will run all tests/check-* and format them as TAP
-check: prepare-check
+check: prepare-check check-cloud-provisioning
 	test/common/run-tests --capacity-factor 0.5 ${RUN_TESTS_OPTIONS}
 
 bots: test/common
@@ -220,4 +223,4 @@ FORCE:
 $(NODE_MODULES_TEST): FORCE tools/node-modules
 	tools/node-modules make_package_lock_json
 
-.PHONY: all clean install devel-install devel-uninstall print-version dist rpm prepare-check check vm print-vm
+.PHONY: all clean install devel-install devel-uninstall print-version dist rpm prepare-check check check-cloud-provisioning vm print-vm
