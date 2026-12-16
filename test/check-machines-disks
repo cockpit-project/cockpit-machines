@@ -1532,6 +1532,25 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         testlib.wait(lambda: "vdc" not in m.execute("virsh domblklist subVmTest1"), delay=1)
         b.wait_not_present("#vm-subVmTest1-disks-vdc-device")
 
+        # Test detaching disk of a paused domain
+        m.execute("virsh suspend subVmTest1")
+        b.wait_in_text("#vm-subVmTest1-system-state", "Paused")
+        b.click("#vm-subVmTest1-disks-vde-action-kebab")
+        b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-disks-vde")
+        b.click("#vm-subVmTest1-disks-vde-action-kebab")
+        b.wait_not_present("#delete-vm-subVmTest1-disks-vde")
+        m.execute("virsh resume subVmTest1")
+        b.wait_in_text("#vm-subVmTest1-system-state", "Running")
+
+        # Test detaching of disk on non-persistent VM
+        m.execute("virsh dumpxml --inactive subVmTest1 > /tmp/subVmTest1.xml; virsh undefine subVmTest1")
+        self.attackDisk("subVmTest1", vdc_path, "vdc", "virtio")
+        self.deleteDisk("vdc")
+        testlib.wait(lambda: "vdc" not in m.execute("virsh domblklist subVmTest1"), delay=1)
+        b.wait_not_present("#vm-subVmTest1-disks-vdc-device")
+        m.execute("virsh define /tmp/subVmTest1.xml")
+        b.wait_not_present("div[data-vm-transient=\"true\"]")
+
         # Test that detaching disk of a running domain will affect the
         # inactive configuration as well
         self.performAction("subVmTest1", "forceOff")
@@ -1620,25 +1639,6 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         removeDiskAndChecks("sdd", None, False, False, True)
         # Non-file and non-volume disk should not have "Remove and delete file" option present
         removeDiskAndChecks("sde", None, False, False, True)
-
-        # Test detaching disk of a paused domain
-        m.execute(f"> {args['logfile']}")  # clear logfile
-        m.execute("virsh start subVmTest1")
-        # Make sure that the VM booted normally before attempting to suspend it
-        self.waitGuestBooted(args['logfile'])
-        m.execute("virsh suspend subVmTest1")
-        b.wait_in_text("#vm-subVmTest1-system-state", "Paused")
-        b.click("#vm-subVmTest1-disks-vde-action-kebab")
-        b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-disks-vde")
-        m.execute("virsh resume subVmTest1")
-        self.waitGuestBooted(args['logfile'])
-
-        # Test detaching of disk on non-persistent VM
-        m.execute("virsh undefine subVmTest1")
-        self.attackDisk("subVmTest1", f"{p1}/mydiskofpoolone_1", "vdc", "virtio")
-        self.deleteDisk("vdc")
-        testlib.wait(lambda: "vdc" not in m.execute("virsh domblklist subVmTest1"), delay=1)
-        b.wait_not_present("#vm-subVmTest1-disks-vdc-device")
 
     def testInsertDiscCDROM(self):
         b = self.browser

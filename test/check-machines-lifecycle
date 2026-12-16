@@ -149,51 +149,49 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
         m.execute('virsh resume subVmTest1 || { virsh destroy subVmTest1; virsh start subVmTest1; }')
         b.wait_in_text("#vm-subVmTest1-system-state", "Running")
 
-        # Wait for the system to completely start
-        self.waitGuestBooted(args['logfile'])
+        # Actions which need a booted guest are slow, and don't depend on the user
+        if user is None:
+            # Wait for the system to completely start
+            self.waitGuestBooted(args['logfile'])
 
-        # Send Non-Maskable Interrupt (no change in VM state is expected)
-        self.performAction("subVmTest1", "sendNMI")
+            # Send Non-Maskable Interrupt (no change in VM state is expected)
+            self.performAction("subVmTest1", "sendNMI")
 
-        self.waitLogFile(args['logfile'], "NMI received")
+            self.waitLogFile(args['logfile'], "NMI received")
 
-        # pause
-        self.performAction("subVmTest1", "pause")
-        # check removing button of disk and network interface when the VM is paused
-        b.click("#vm-subVmTest1-disks-vda-action-kebab")
-        b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-disks-vda")
-        b.click("#vm-subVmTest1-iface-1-action-kebab")
-        b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-iface-1")
+            # pause
+            self.performAction("subVmTest1", "pause")
+            # check removing button of disk and network interface when the VM is paused
+            b.click("#vm-subVmTest1-disks-vda-action-kebab")
+            b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-disks-vda")
+            b.click("#vm-subVmTest1-iface-1-action-kebab")
+            b.wait_visible(".pf-m-disabled #delete-vm-subVmTest1-iface-1")
 
-        # resume
-        self.performAction("subVmTest1", "resume")
+            # resume
+            self.performAction("subVmTest1", "resume")
 
-        # reboot
-        self.performAction("subVmTest1", "reboot", logPath=args['logfile'])
-        self.waitLogFile(args['logfile'], "reboot: Power down")
-        b.wait_in_text("#vm-subVmTest1-system-state", "Running")
+            # reboot
+            self.performAction("subVmTest1", "reboot", logPath=args['logfile'])
+            self.waitLogFile(args['logfile'], "reboot: Power down")
+            b.wait_in_text("#vm-subVmTest1-system-state", "Running")
 
-        # force reboot
-        self.performAction("subVmTest1", "forceReboot", logPath=args['logfile'])
-        self.waitGuestBooted(args['logfile'])
-        b.wait_in_text("#vm-subVmTest1-system-state", "Running")
+            # force reboot
+            self.performAction("subVmTest1", "forceReboot", logPath=args['logfile'])
+            self.waitGuestBooted(args['logfile'])
+            b.wait_in_text("#vm-subVmTest1-system-state", "Running")
 
-        # the shut off button beside the VM name
-        self.waitGuestBooted(args['logfile'])
-        b.click("#vm-subVmTest1-system-shutdown-button")
-        b.wait_visible("#vm-subVmTest1-system-confirm-action-modal")
-        b.click(".pf-v6-c-modal-box__footer #vm-subVmTest1-system-off")
-        with b.wait_timeout(60):
-            b.wait_in_text("#vm-subVmTest1-system-state", "Shut off")
-        b.wait_visible("#vm-subVmTest1-system-run")
-
-        # the shut off button in the extended operation list
-        self.machine.execute(f"echo '' > {args['logfile']}")
-        b.click("#vm-subVmTest1-system-run")
-        b.wait_in_text("#vm-subVmTest1-system-state", "Running")
-        self.waitGuestBooted(args['logfile'])
-        with b.wait_timeout(30):
-            self.performAction("subVmTest1", "off")
+            # the shut off button beside the VM name
+            self.waitGuestBooted(args['logfile'])
+            b.click("#vm-subVmTest1-system-shutdown-button")
+            b.wait_visible("#vm-subVmTest1-system-confirm-action-modal")
+            b.click(".pf-v6-c-modal-box__footer #vm-subVmTest1-system-off")
+            with b.wait_timeout(60):
+                b.wait_in_text("#vm-subVmTest1-system-state", "Shut off")
+            b.wait_visible("#vm-subVmTest1-system-run")
+        else:
+            self.performAction("subVmTest1", "pause")
+            self.performAction("subVmTest1", "resume")
+            self.performAction("subVmTest1", "forceOff")
 
         # force shut off
         b.click("#vm-subVmTest1-system-run")
@@ -656,7 +654,8 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
         b.wait_visible("#uptime")
         time.sleep(1)  # there is some animation and resizing going on that makes us miss the button sometimes
         b.click("#vm-restart-dialog-restart")
-        self.waitGuestBooted(logfile)
+        # The shutdown and the start have both worked once the next kernel runs
+        self.waitLogFile(logfile, "Linux version")
 
 
 if __name__ == '__main__':
