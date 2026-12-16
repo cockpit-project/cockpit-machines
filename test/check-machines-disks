@@ -860,6 +860,8 @@ class TestMachinesDisks(machineslib.VirtualMachinesCase):
         m.execute(f"mkdir {nfs_pool} {mnt_exports}")
         m.write("/etc/exports", f"{mnt_exports} 127.0.0.1/24(rw,sync,no_root_squash,no_subtree_check)")
         m.execute(f"""
+        # HACK: https://bugzilla.redhat.com/show_bug.cgi?id=2567424
+        exportfs -r
         systemctl restart nfs-server
         # HACK: end grace period to avoid one minute timeout waiting on qemu-img to acquire a lock
         sm-notify -f
