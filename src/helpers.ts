@@ -741,6 +741,33 @@ export function getNetworkDevices(): string[] {
     return uniq;
 }
 
+/**
+ * Returns the names of the host's bridge devices, i.e. the candidates for
+ * a virtual network with forward mode "bridge".
+ */
+export function getNetworkBridges(): string[] {
+    return appState.nodeInterfaces
+            .filter(iface => iface.kind === "bridge")
+            .map(iface => iface.name)
+            .sort();
+}
+
+/**
+ * Whether the host bridge filters VLANs on its ports. libvirt only applies a
+ * network's <vlan> to a Linux bridge with vlan_filtering enabled.
+ */
+export function bridgeHasVlanFiltering(name: string): boolean {
+    return appState.nodeInterfaces.some(iface => iface.name === name && !!iface.vlanFiltering);
+}
+
+/**
+ * Whether libvirt accepts <vlan> in networks that use a standard Linux bridge.
+ * Older versions only support it for Open vSwitch and SR-IOV and refuse to define the network.
+ */
+export function supportsBridgeVlans(): boolean {
+    return appState.libvirtVersion >= 11000000;
+}
+
 export function getDefaultVolumeFormat(pool: StoragePool): optString {
     // For the valid volume format types for different pool types see https://libvirt.org/storage.html
     if (['disk'].indexOf(pool.type) > -1)
