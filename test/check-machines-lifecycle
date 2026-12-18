@@ -396,19 +396,18 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
 
         self.goToVmPage("subVmTest1")
 
-        def addDisk(volName, poolName, vmName='subVmTest1'):
+        def addDisk(location, name, vmName='subVmTest1'):
             # Virsh does not offer some option to create disks of type volume
             # We have to do this from cockpit UI
             b.click(f"#vm-{vmName}-disks-adddisk")  # button
             b.wait_visible(f"#vm-{vmName}-disks-adddisk-dialog-modal-window")
-            b.wait_visible("label:contains(Create new)")  # radio button label in the modal dialog
 
             d = DialogHelpers(b, f"#vm-{vmName}-disks-adddisk-dialog-modal-window")
 
-            d.set_DropdownSelect("create_new.pool", poolName)
-            d.set_TextInput("create_new.volume.name", volName)
-            d.set_TextInput("create_new.volume.newSize.size", "10")
-            d.set_DropdownSelect("create_new.volume.newSize.unit", "MiB")
+            d.set_FileChooserInput("create_new.location", location)
+            d.set_TextInput("create_new.name.base", name)
+            d.set_TextInput("create_new.size.size", "10")
+            d.set_DropdownSelect("create_new.size.unit", "MiB")
             b.click(d.field("permanent"))
 
             b.click(d.apply_button())
@@ -418,18 +417,17 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
             self.expandDiskRow("vdb")
             b.wait_visible(f"#vm-{vmName}-disks-vdb-source-file")
 
-        secondDiskVolName = "mydisk"
-        poolName = "images"
-        secondDiskPoolPath = "/var/lib/libvirt/images/"
+        secondDiskLocation = "/var/lib/libvirt/images/"
+        secondDiskName = "mydisk"
 
-        addDisk(secondDiskVolName, poolName)
+        addDisk(secondDiskLocation, secondDiskName)
 
         self.performAction(name, "delete")
 
         b.wait_in_text(f"#vm-{name}-delete-modal-dialog .pf-v6-c-modal-box__body", f"The VM {name} is running")
         b.wait_in_text(f"#vm-{name}-delete-modal-dialog ul li:first-child .disk-source-file", img2)
         b.wait_in_text(f"#vm-{name}-delete-modal-dialog ul li:nth-child(2) .disk-source-file",
-                       secondDiskPoolPath + secondDiskVolName)
+                       secondDiskLocation + secondDiskName)
         b.assert_pixels(f"#vm-{name}-delete-modal-dialog", "vm-delete-dialog", skip_layouts=["rtl"])
         b.click(f"#vm-{name}-delete-modal-dialog button:contains(Delete)")
         b.wait_not_present(f"#vm-{name}-delete-modal-dialog")
@@ -437,7 +435,7 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
         self.waitVmRow(name, "system", present=False)
 
         m.execute(f"while test -f {img2}; do sleep 1; done")
-        m.execute(f"while test -f {secondDiskPoolPath + secondDiskVolName}; do sleep 1; done")
+        m.execute(f"while test -f {secondDiskLocation + secondDiskName}; do sleep 1; done")
 
         self.assertNotIn(name, m.execute("virsh list --all --name"))
 
@@ -536,9 +534,9 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
         self.waitVmRow(name)
         self.goToVmPage(name)
         testlib.wait(lambda: name in m.execute("virsh list --all --name"))
-        addDisk(secondDiskVolName, poolName, name)
+        addDisk(secondDiskLocation, secondDiskName, name)
         # Remove VM's disk from command line
-        m.execute(f"rm {(secondDiskPoolPath + secondDiskVolName)}")
+        m.execute(f"rm {(secondDiskLocation + secondDiskName) + ".qcow2"}")
         # Prevent file from being deleting to test handling of unsuccessful storage deletion
         m.execute(f"chattr +i {args['image']}")
         self.addCleanup(m.execute, f"chattr -i {args['image']}")
