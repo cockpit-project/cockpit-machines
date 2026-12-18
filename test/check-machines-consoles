@@ -178,7 +178,7 @@ fullscreen=0
 
         b.click('.consoles-card button:contains("Connect")')
         if b.browser != "firefox":
-            b.wait_in_text(f"#{name}-terminal .xterm-accessibility-tree > div:nth-child(1)",
+            b.wait_in_text(b.terminal_line_sel(f"#{name}-terminal", 1),
                            f"Connected to domain '{name}'")
         else:
             b.wait_in_text(".vm-console .pf-v6-c-empty-state", "Terminal not available")
