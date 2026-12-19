@@ -386,8 +386,7 @@ export const VmActions = ({
         <DropdownItem isDisabled={!virtCloneAvailable}
                       key={`${id}-clone`}
                       id={`${id}-clone`}
-                      onClick={() => Dialogs.show(<CloneDialog name={vm.name}
-                                                               connectionName={vm.connectionName} />)}>
+                      onClick={() => Dialogs.show(<CloneDialog vm={vm} />)}>
 
             {_("Clone")}
         </DropdownItem>

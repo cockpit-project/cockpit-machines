@@ -317,14 +317,34 @@ class TestMachinesLifecycle(machineslib.VirtualMachinesCase):
 
         self.createVm("subVmTest1", running=False, connection=connectionName)
 
+        # Use a small sparse RAW disk so allocation can be checked independently
+        # of the format and contents of the boot image.
+        virsh = f"virsh -c qemu:///{connectionName}"
+        self.run_admin("truncate -s 32M /tmp/vmdir/sparse.raw", connectionName)
+        self.run_admin(f"{virsh} attach-disk subVmTest1 /tmp/vmdir/sparse.raw vdb "
+                       "--config --targetbus virtio --subdriver raw", connectionName)
+
         self.waitVmRow("subVmTest1", connectionName=connectionName)
 
         self.performAction("subVmTest1", "clone", connectionName=connectionName)
 
         b.wait_text(".pf-v6-c-modal-box__title-text", "Create a clone VM based on subVmTest1")
+        b.wait_visible("#clone-sparse:checked")
+        if connectionName == "session":
+            b.set_checked("#clone-sparse", False)
         b.click("footer button.pf-m-primary")
         b.wait_not_present(".pf-v6-c-modal-box")
         self.waitVmRow("subVmTest1-clone", connectionName=connectionName)
+
+        disks = self.run_admin(f"{virsh} domblklist subVmTest1-clone", connectionName)
+        path = next(line.split()[1] for line in disks.splitlines() if line.split()[:1] == ["vdb"])
+        self.assertNotEqual(path, "/tmp/vmdir/sparse.raw")
+        size, blocks = map(int, self.run_admin(f'stat -c "%s %b" "{path}"', connectionName).split())
+        self.assertEqual(size, 32 * 1024 * 1024)
+        if connectionName == "session":
+            self.assertGreaterEqual(blocks * 512, size)
+        else:
+            self.assertLess(blocks * 512, size)
 
     def testRename(self):
         b = self.browser
