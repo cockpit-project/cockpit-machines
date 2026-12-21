@@ -38,6 +38,16 @@ fullscreen=0
 """
         self.waitDownloadFile("console.vv", content=content, expected_size=len(content))
 
+    def wait_for_console_output(self, name: str) -> None:
+        b = self.browser
+
+        # The boot loader, OpenRC, and the final greeting all mention this, so no need to wait for a full boot
+        if b.browser != "firefox":
+            with b.wait_timeout(60):
+                b.wait_in_text(f"#{name}-terminal .xterm-accessibility-tree", "Alpine")
+        else:
+            b.wait_in_text(".vm-console .pf-v6-c-empty-state", "Terminal not available")
+
     def wait_for_alpine_greeting(self, name: str) -> None:
         b = self.browser
 
@@ -474,7 +484,7 @@ fullscreen=0
         assert_state("Start the virtual machine to access the console")
 
         self.performAction(name, "run")
-        self.wait_for_alpine_greeting(name)
+        self.wait_for_console_output(name)
 
         # Shutdown, remove, start, and add it while VM is running
         self.performAction(name, "forceOff")
@@ -494,7 +504,7 @@ fullscreen=0
         self.performAction("subVmTest1", "forceOff")
         assert_state("Start the virtual machine to access the console")
         self.performAction(name, "run")
-        self.wait_for_alpine_greeting(name)
+        self.wait_for_console_output(name)
 
     def waitForStableVNC(self):
         initial_remote = 1280
