@@ -66,6 +66,9 @@ import {
 import {
     CreateNewValue, init_CreateNew, validate_CreateNew, CreateNew,
     UseExistingValue, init_UseExisting, validate_UseExisting, UseExisting,
+    checkQemuPermissions,
+    QemuPermissionProblems,
+    QemuPermissionWarning,
 } from '../common/storage';
 
 import { DialogFileChooserInput, FileChooserFilter } from "cockpit/react/FileChooser";
@@ -97,6 +100,7 @@ interface SourceValue {
     source: string;
     offlineToken: string,
     accessToken: string,
+    permissionProblems: QemuPermissionProblems | null;
 }
 
 function compute_source_types(connectionName: ConnectionName): string[] {
@@ -114,13 +118,13 @@ function compute_source_types(connectionName: ConnectionName): string[] {
     return types;
 }
 
-function init_Source(
+async function init_Source(
     connectionName: ConnectionName,
     initialSourceType: string,
     initialSource: string,
     initialOS: string,
     osInfoList: OSInfo[]
-): SourceValue {
+): Promise<SourceValue> {
     let os = null;
     if (initialOS)
         os = osInfoList.find(os => os.shortId === initialOS) || null;
@@ -138,7 +142,12 @@ function init_Source(
         os,
         source: initialSource,
         offlineToken: "",
-        accessToken: ""
+        accessToken: "",
+        permissionProblems: (
+            initialSourceType == LOCAL_INSTALL_MEDIA_SOURCE
+                ? await checkQemuPermissions(connectionName, initialSource)
+                : null
+        ),
     };
 }
 
@@ -230,7 +239,7 @@ const Source = ({
     osChanged: (os: OSInfo | null) => void,
 }) => {
     const [autodetectOSInProgress, setAutodetectOSInProgress] = useState(false);
-    const { types, type, os, source } = field.get();
+    const { types, type, os, source, permissionProblems } = field.get();
 
     const os_field = field.sub("os", osChanged);
 
@@ -265,6 +274,7 @@ const Source = ({
                 if (!signal.aborted)
                     setAutodetectOSInProgress(false);
             });
+            field.sub("permissionProblems").set_async(() => checkQemuPermissions(connectionName, field.sub("source").get()));
         }
     }
 
@@ -302,6 +312,17 @@ const Source = ({
                 field={source_field}
                 label={_("Installation source")}
                 placeholder={_("Path to ISO file on host's file system")}
+                warning={
+                    permissionProblems
+                        ? (
+                            <QemuPermissionWarning
+                                connectionName={connectionName}
+                                path={field.sub("source").get()}
+                                problems={field.sub("permissionProblems")}
+                            />
+                        )
+                        : null
+                }
                 fileChooserProps={
                     {
                         title: _("Select ISO file"),
@@ -932,7 +953,7 @@ export async function init_Details(
     return {
         connectionName,
         suggestedName: "",
-        source: init_Source(connectionName, initialSourceType, initialSource, initialOS, osInfoList),
+        source: await init_Source(connectionName, initialSourceType, initialSource, initialOS, osInfoList),
         memory: init_Memory(),
         storage: await init_Storage(connectionName),
     };

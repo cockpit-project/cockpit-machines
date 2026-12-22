@@ -6,13 +6,18 @@
 
 import cockpit from 'cockpit';
 import React from 'react';
+import * as python from "python.js";
 
 import type { optString, ConnectionName, VM, VMDisk, StorageVolume } from '../../types';
 
 import { Button } from "@patternfly/react-core/dist/esm/components/Button";
 import { InputGroup } from '@patternfly/react-core/dist/esm/components/InputGroup/index.js';
 import { FormGroup } from "@patternfly/react-core/dist/esm/components/Form";
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '@patternfly/react-core/dist/esm/components/Modal/index.js';
+import { Content, ContentVariants } from '@patternfly/react-core/dist/esm/components/Content/index.js';
+import { List, ListItem } from '@patternfly/react-core/dist/esm/components/List/index.js';
 import { fsinfo } from 'cockpit/fsinfo';
+import { useDialogs, WithDialogs } from 'dialogs.js';
 
 import { units, convertToUnit, getBestUnit, toReadableNumber } from '../../helpers.js';
 import { appState } from '../../state';
@@ -22,6 +27,10 @@ import {
     DialogHelperText,
     DialogDropdownSelect, DialogDropdownSelectObject,
     DialogTextInput,
+    DialogErrorMessage,
+    DialogActionButton,
+    DialogCancelButton,
+    useDialogState,
 } from 'cockpit/dialog';
 
 import { DialogFileChooserInput, FileChooserCollection } from "cockpit/react/FileChooser";
@@ -29,6 +38,7 @@ import { DialogFileChooserInput, FileChooserCollection } from "cockpit/react/Fil
 import { SizeInput, SizeValue } from './dialog';
 
 import get_available_space_sh from "../vm/snapshots/get-available-space.sh";
+import qemu_permissions_py from "./qemu-permissions.py";
 
 const _ = cockpit.gettext;
 
@@ -78,8 +88,140 @@ async function getDefaultDiskImageName(baseName: string, location: string, forma
     return null;
 }
 
+export interface QemuPermissionProblems {
+    user: string,
+    fixlist: string[];
+}
+
+export async function checkQemuPermissions(connectionName: ConnectionName, path: string): Promise<QemuPermissionProblems | null> {
+    const args = {
+        action: "check",
+        connectionName,
+        path,
+    };
+
+    const res = await python.spawn(qemu_permissions_py, [], { superuser: "try", err: "message" }).input(JSON.stringify(args));
+    const problems = JSON.parse(res);
+    if (problems.fixlist.length === 0)
+        return null;
+    return problems;
+}
+
+export async function fixQemuPermissions(problems: QemuPermissionProblems) {
+    const args = {
+        action: "fix",
+        user: problems.user,
+        fixlist: problems.fixlist,
+    };
+
+    return await python.spawn(qemu_permissions_py, [], { superuser: "try", err: "message" }).input(JSON.stringify(args));
+}
+
+const QemuPermissionFixerDialog = ({
+    connectionName,
+    path,
+    problems,
+} : {
+    connectionName: ConnectionName,
+    path: string,
+    problems: DialogField<QemuPermissionProblems | null>,
+}) => {
+    const Dialogs = useDialogs();
+
+    const problemsData = problems.get();
+    const dlg = useDialogState({});
+
+    if (!problemsData)
+        return;
+
+    async function fix() {
+        cockpit.assert(problemsData);
+        await fixQemuPermissions(problemsData);
+        problems.set_async(() => checkQemuPermissions(connectionName, path));
+    }
+
+    return (
+        <Modal
+            position="top"
+            variant="medium"
+            isOpen
+            onClose={Dialogs.close}
+        >
+            <ModalHeader title={_("Hypervisor permissions")} />
+            <ModalBody>
+                <DialogErrorMessage dialog={dlg} />
+                <Content component={ContentVariants.p}>
+                    {
+                        cockpit.format(
+                            _("The user account $0 needs permission to search the following directories in order for the hypervisor to access $1:"),
+                            problemsData.user,
+                            path,
+                        )
+                    }
+                </Content>
+                <List>
+                    { problemsData.fixlist.map((item, index) => <ListItem key={index}>{item}</ListItem>) }
+                </List>
+            </ModalBody>
+            <ModalFooter>
+                <DialogActionButton dialog={dlg} onClose={Dialogs.close} action={fix}>
+                    {_("Grant permission")}
+                </DialogActionButton>
+                <DialogCancelButton dialog={dlg} onClose={Dialogs.close} />
+            </ModalFooter>
+        </Modal>
+    );
+};
+
+const QemuPermissionFixerButton = ({
+    connectionName,
+    path,
+    problems,
+} : {
+    connectionName: ConnectionName,
+    path: string,
+    problems: DialogField<QemuPermissionProblems | null>,
+}) => {
+    const Dialogs = useDialogs();
+
+    return (
+        <Button
+            component="span"
+            isInline
+            variant="link"
+            onClick={
+                () => {
+                    Dialogs.show(<QemuPermissionFixerDialog connectionName={connectionName} path={path} problems={problems} />);
+                }
+            }
+        >
+            {_("Details...")}
+        </Button>
+    );
+};
+
+export const QemuPermissionWarning = ({
+    connectionName,
+    path,
+    problems
+} : {
+    connectionName: ConnectionName,
+    path: string,
+    problems: DialogField<QemuPermissionProblems | null>,
+}) => {
+    return (
+        <>
+            {_("Location might not be accessible by the hypervisor.")}
+            {"\n"}
+            <WithDialogs>
+                <QemuPermissionFixerButton connectionName={connectionName} path={path} problems={problems} />
+            </WithDialogs>
+        </>
+    );
+};
+
 export interface CreateNewValue {
-    connectionName: string;
+    connectionName: ConnectionName;
     defaultLocation: string;
     location: string;
     name: {
@@ -89,6 +231,7 @@ export interface CreateNewValue {
     size: SizeValue;
     exists: boolean;
     available_space: number | null;
+    permissionProblems: QemuPermissionProblems | null;
 }
 
 async function get_available_space(path: string, superuser: boolean): Promise<number | null> {
@@ -121,6 +264,7 @@ export async function init_CreateNew(defaultBaseName: string, connectionName: Co
         size: { size: "1", unit: units.GiB.name },
         exists: !!defaultBaseName && !uniqueDefaultName,
         available_space: await get_available_space(defaultLocation, connectionName == "system"),
+        permissionProblems: await checkQemuPermissions(connectionName, defaultLocation),
     };
 }
 
@@ -141,7 +285,7 @@ export const CreateNew = ({
     field: DialogField<CreateNewValue>,
     warning?: React.ReactNode,
 }) => {
-    const { connectionName, defaultLocation, exists, available_space } = field.get();
+    const { connectionName, defaultLocation, exists, available_space, permissionProblems } = field.get();
 
     async function changed() {
         field.get_async(async (value, signal) => {
@@ -164,6 +308,9 @@ export const CreateNew = ({
         field.sub("available_space").set_async(
             async () => await get_available_space(path, connectionName == "system")
         );
+        field.sub("permissionProblems").set_async(
+            async () => await checkQemuPermissions(connectionName, path)
+        );
     }
 
     async function makeUnique() {
@@ -185,11 +332,24 @@ export const CreateNew = ({
         );
     }
 
+    console.log("PROBLEMS", permissionProblems);
+
     return (
         <>
             <DialogFileChooserInput
                 label={_("Location")}
                 field={field.sub("location", location_changed)}
+                warning={
+                    permissionProblems
+                        ? (
+                            <QemuPermissionWarning
+                                connectionName={connectionName}
+                                path={field.sub("location").get()}
+                                problems={field.sub("permissionProblems")}
+                            />
+                        )
+                        : null
+                }
                 fileChooserProps={
                     {
                         title: _("Select the location of the new disk image"),
